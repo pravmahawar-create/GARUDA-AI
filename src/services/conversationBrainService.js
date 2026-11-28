@@ -976,12 +976,29 @@ class ConversationBrainService {
     reasoningMode = "grounded_knowledge_fallback";
     topic = session.currentTopic || "general_inquiry";
 
-    if (activeLanguage === "hi") {
-      answerText = `मैं गरुड़ (GARUDA) हूँ — प्रवीण महावर द्वारा निर्मित एक स्वायत्त एआई ऑपरेटिंग सिस्टम। मैं 27 विशेष निष्पादन ब्रह्मांडों में वास्तविक कार्य निष्पादित करता हूँ। आप मुझसे वास्तुकला, क्षमताओं या लाइव प्रदर्शन के बारे में पूछ सकते हैं।`;
+    const cleanQuery = lowerQuery.trim();
+    if (/^(hi|hello|hey|heya|howdy|hola|namaste|namaskar|good\s*(morning|afternoon|evening))\b/i.test(cleanQuery)) {
+      if (activeLanguage === "hi") {
+        answerText = `नमस्ते! मैं गरुड़ (GARUDA) का सीनियर एआई सॉल्यूशन आर्किटेक्ट हूँ, जो संस्थापक प्रवीण महावर द्वारा संचालित है। आप अपने प्रोजेक्ट, ऑटोमेशन या सिस्टम वास्तुकला के बारे में बताएं, मैं आपके लिए संपूर्ण तकनीकी रोडमैप तैयार करूँगा।`;
+      } else if (activeLanguage === "roman_hindi") {
+        answerText = `Namaste! Main GARUDA ka Senior AI Solution Architect hoon, jo Founder Praveen Mahawar ke under govern hota hai. Aap apne project, business bottleneck ya software requirement ke baare me bataiye, main turant technical scope aur execution roadmap architect karunga.`;
+      } else {
+        answerText = `Welcome to GARUDA OS. I am your Senior AI Solution Architect, operating directly under Founder Praveen Mahawar. How can I architect your custom software platform, workflow automation, or technical roadmap today?`;
+      }
+    } else if (/how\s*(can|do)\s*u\s*help|how\s*can\s*you\s*help|what\s*can\s*you\s*(do|build|offer)|help\s*me/i.test(cleanQuery)) {
+      if (activeLanguage === "hi") {
+        answerText = `मैं वास्तविक डिजिटल समाधान और सॉफ्टवेयर निष्पादित करता हूँ:\n\n1. **कस्टम वेब और मोबाइल प्लेटफॉर्म (PWA / Android / iOS)**: सब-सेकंड लेटेंसी, स्ट्राइप/रेज़रपे चेकआउट और मॉडर्न आर्किटेक्चर।\n2. **24/7 स्वायत्त एआई इनटेक और बुकिंग इंजन**: जीरो-ड्रॉप क्लाइंट ऑनबोर्डिंग और कैलेंडर ऑटोमेशन।\n3. **उच्च-वेग 48-72 घंटे इंजीनियरिंग स्प्रिंट**: संपूर्ण सोर्स कोड, 100% टेस्ट सूट और SHA-256 क्रिप्टोग्राफिक डिलीवरी सील।\n\nअपने प्रोजेक्ट या व्यवसाय की मुख्य चुनौती साझा करें, और हम तुरंत निष्पादन योजना तैयार करेंगे।`;
+      } else if (activeLanguage === "roman_hindi") {
+        answerText = `Main baatein nahi, real engineering deliverables execute karta hoon:\n\n1. **Custom Web & Mobile Platforms (Next.js / React / PWA)**: Sub-second load time, instant Stripe/Razorpay payment integration aur custom portals.\n2. **24/7 Autonomous Client Intake & Booking**: Instant automated triage, booking calendar sync aur lead drop protection.\n3. **Rapid 48-72h Engineering Sprint**: Dedicated sprint node with complete IP ownership, clean test suites aur SHA-256 evidence seal.\n\nAapke project ka primary objective ya operational bottleneck kya hai?`;
+      } else {
+        answerText = `I execute production-grade software solutions, not superficial chatbot text:\n\n1. **Turnkey Client Experience Hubs & PWAs**: High-velocity custom web/mobile platforms with integrated Stripe checkout, calendar booking, and membership portals.\n2. **24/7 Autonomous Intake & Messaging Concierge**: Eliminates dropped leads and manual onboarding delays through intelligent multi-channel triage.\n3. **48 to 72-Hour Rapid Engineering Sprints**: Full modular source code, 100% verified test suites, zero-defect warranty, and cryptographic SHA-256 delivery seals.\n\nTell me about your platform vision or current operational bottleneck, and I will draft your exact architectural scope.`;
+      }
+    } else if (activeLanguage === "hi") {
+      answerText = `मैं गरुड़ (GARUDA) का सीनियर एआई सॉल्यूशन आर्किटेक्ट हूँ, जो संस्थापक प्रवीण महावर के तहत संचालित है। हम कस्टम सॉफ्टवेयर, एआई ऑटोमेशन और 48-72 घंटे के रैपिड इंजीनियरिंग स्प्रिंट निष्पादित करते हैं। आप अपनी प्रोजेक्ट आवश्यकताएं साझा करें।`;
     } else if (activeLanguage === "roman_hindi") {
-      answerText = `Mai GARUDA AI hoon — Praveen Mahawar dwara build kiya gaya ek Autonomous AI Operating System. Mai prompt wrappers ki tarah sirf text nahi deta, balki code, creative artifacts aur workflows real disk par execute karta hoon.`;
+      answerText = `Main GARUDA ka Senior AI Solution Architect hoon, jo Founder Praveen Mahawar ke under govern hota hai. Hum custom web/mobile apps, automated client intake portals aur high-velocity 48-72h engineering sprints execute karte hain. Aap apne project ki details share karein.`;
     } else {
-      answerText = `I am GARUDA, an autonomous AI Operating System engineered by Praveen Mahawar. I operate under strict Anti-Fabrication Law across 27 specialized execution universes. You may ask me about my architecture, or ask me to demonstrate any verified capability live.`;
+      answerText = `I am the GARUDA Senior AI Solution Architect, operating directly under Founder Praveen Mahawar. We engineer bespoke platforms, automated client intake pipelines, and rapid 48-72h software sprint nodes. Tell me about your requirements, and I will architect your roadmap.`;
     }
     speechText = answerText;
 

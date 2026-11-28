@@ -2,14 +2,50 @@ import React, { useState, useRef, useEffect, useCallback } from "react";
 import { getAttributionPayload } from "../utils/attribution";
 import { trackEvent } from "../utils/telemetry";
 
-const GREETING = {
-  role: "model",
-  text: `Welcome to GARUDA AI OS. I am your Senior AI Solution Architect, operating directly under Founder Praveen Mahawar.
-
-Whether you are looking to deploy an Electoral Campaign War Room, a Heavy Industry B2B System, a Luxury Real Estate HNI Funnel, or a Custom SaaS MVP:
-
-Tell me about your project, target market, or operational bottlenecks, and I will architect the complete technical roadmap, scope, and milestone plan for you.`
+const LEAD_PROFILES = {
+  "HOT_20_REBECCA_HEARTFLY_US": {
+    name: "Rebecca Heartfly & Team",
+    business: "Rebecca Heartfly Platform",
+    requirement: "Automated Client Intake, Instant Booking Engine & Stripe PWA Rebuild ($3,000 Sprint)",
+    deal: "$3,000 USD",
+    focus: "eliminating client drop-offs, automating calendar scheduling, and deploying an instant mobile PWA container"
+  },
+  "HOT_11_THEDISTANCE_UK": {
+    name: "The Distance App Developers",
+    business: "The Distance UK",
+    requirement: "Sovereign Engineering Sprint Node & Mobile Subcontracting (£3,500 GBP)"
+  },
+  "HOT_12_3SIDEDCUBE_UK": {
+    name: "3SidedCube Tech Agency",
+    business: "3SidedCube UK",
+    requirement: "Rapid Subcontracting Node & Tech Stack Modernization (£3,800 GBP)"
+  },
+  "HOT_14_ZROPIXEL_DUBAI": {
+    name: "Zropixel UAE",
+    business: "Zropixel Dubai",
+    requirement: "High-Velocity Web & AI Portal Subcontracting (16,500 AED)"
+  },
+  "HOT_18_SMOLICZ_US": {
+    name: "Smolicz Solutions LLC",
+    business: "Smolicz Solutions US",
+    requirement: "Automated Client Intake & Custom SaaS MVP ($3,500 USD)"
+  }
 };
+
+function resolveInitialGreeting() {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const ref = params.get("ref");
+    if (ref && LEAD_PROFILES[ref]) {
+      const p = LEAD_PROFILES[ref];
+      return {
+        role: "model",
+        text: `### 🦅 Welcome ${p.business} (${p.name})\n\nI am your Senior AI Solution Architect, operating directly under Founder Praveen Mahawar.\n\nI have your project dossier loaded for **${p.requirement}**.\n\nOur autonomous engineering node is configured to eliminate your operational bottlenecks by **${p.focus || "engineering your turnkey custom system with 48-72h velocity"}**.\n\nWould you like to review the milestone roadmap, inspect the tech stack specifications, or connect with Founder Praveen for an executive strategy session?`
+      };
+    }
+  } catch (_) {}
+  return GREETING;
+}
 
 const REQUEST_TIMEOUT_MS = 45000;
 
@@ -206,7 +242,7 @@ export default function ChatConsole({
   placeholder = "Ask GARUDA anything...",
   minHeight = 320
 }) {
-  const [messages, setMessages] = useState([GREETING]);
+  const [messages, setMessages] = useState(() => [resolveInitialGreeting()]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
