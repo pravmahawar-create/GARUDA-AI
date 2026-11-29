@@ -56,6 +56,53 @@ class CloudAutonomousMarketDesk {
 
     this.loadState();
     this.setupEventListeners();
+    this.initMongoSync();
+  }
+
+  /**
+   * Initializes MongoDB state sync to guarantee persistence across Render cloud redeployments
+   */
+  async initMongoSync() {
+    try {
+      const { defaultPersistenceService } = require("../../services/alphaQuant/quantPersistenceService");
+      if (defaultPersistenceService && typeof defaultPersistenceService.isMongoReady === "function") {
+        if (defaultPersistenceService.isMongoReady()) {
+          await this.syncFromMongo();
+        } else {
+          // Retry sync after DB connects (e.g. 5s after boot)
+          setTimeout(() => this.syncFromMongo().catch(() => {}), 6000);
+        }
+      }
+    } catch (e) {}
+  }
+
+  /**
+   * Syncs state from MongoDB to survive container redeployment
+   */
+  async syncFromMongo() {
+    try {
+      const { defaultPersistenceService } = require("../../services/alphaQuant/quantPersistenceService");
+      if (!defaultPersistenceService || !defaultPersistenceService.isMongoReady()) return;
+
+      const mongoDoc = await defaultPersistenceService.loadSessionState("CLOUD_AUTONOMOUS_MARKET_DESK");
+      if (mongoDoc && mongoDoc.statistics && mongoDoc.statistics.cloudDeskState) {
+        const remote = mongoDoc.statistics.cloudDeskState;
+        if (remote.lastPreMarketBriefingDateKey && !this.state.lastPreMarketBriefingDateKey) {
+          this.state.lastPreMarketBriefingDateKey = remote.lastPreMarketBriefingDateKey;
+        }
+        if (remote.lastCloseReportDateKey && !this.state.lastCloseReportDateKey) {
+          this.state.lastCloseReportDateKey = remote.lastCloseReportDateKey;
+        }
+        if (Array.isArray(remote.dispatchedAlertIds) && remote.dispatchedAlertIds.length > 0) {
+          const merged = new Set([...this.state.dispatchedAlertIds, ...remote.dispatchedAlertIds]);
+          this.state.dispatchedAlertIds = Array.from(merged);
+        }
+        console.log(`[CloudMarketDesk] 🔄 State hydrated from MongoDB (dispatched IDs: ${this.state.dispatchedAlertIds.length})`);
+        this.saveState(false);
+      }
+    } catch (err) {
+      console.warn("[CloudMarketDesk] MongoDB sync warning:", err.message);
+    }
   }
 
   /**
@@ -76,13 +123,25 @@ class CloudAutonomousMarketDesk {
   }
 
   /**
-   * Persists state to disk
+   * Persists state to disk and MongoDB
    */
-  saveState() {
+  saveState(syncMongo = true) {
     try {
       const dir = path.dirname(this.stateFilePath);
       if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
       fs.writeFileSync(this.stateFilePath, JSON.stringify(this.state, null, 2), "utf8");
+
+      if (syncMongo) {
+        try {
+          const { defaultPersistenceService } = require("../../services/alphaQuant/quantPersistenceService");
+          if (defaultPersistenceService && typeof defaultPersistenceService.isMongoReady === "function" && defaultPersistenceService.isMongoReady()) {
+            defaultPersistenceService.saveSessionState("CLOUD_AUTONOMOUS_MARKET_DESK", {
+              statistics: { cloudDeskState: this.state },
+              lastPulseDate: this.state.lastPreMarketBriefingDateKey || ""
+            }).catch(() => {});
+          }
+        } catch (e) {}
+      }
     } catch (err) {
       console.warn("[CloudMarketDesk] State save error:", err.message);
     }
