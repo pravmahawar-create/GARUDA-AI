@@ -1,12 +1,14 @@
 /**
- * 🦅 GARUDA OS — COMMERCIAL TRADING PLATFORM (CTP-02)
+ * 🦅 GARUDA OS — COMMERCIAL TRADING PLATFORM (CTP-02.2)
  * Track B1: GARUDA Alpha-India Trading Agent
  * Specializes in Indian Equity & Index Market Analysis (NSE)
- * Architecture: 1-hour macro trend filter + 15-minute execution trigger
+ * Architecture: Multi-Regime Sovereign Engine (Bullish / Bearish / Sideways / High-Volatility)
+ * Supports Bi-Directional Execution: Long (BUY) & Short (SELL)
  */
 
 const { defaultMarketDataEngine } = require("../shared/marketDataEngine");
 const { defaultMarketDataHub } = require("../connectors/marketDataHub");
+const { defaultMarketRegimeClassifier } = require("../shared/marketRegimeClassifier");
 
 class AlphaIndiaAgent {
   constructor(options = {}) {
@@ -14,7 +16,8 @@ class AlphaIndiaAgent {
     this.agentName = "GARUDA Alpha-India Agent";
     this.marketDataEngine = options.marketDataEngine || defaultMarketDataEngine;
     this.marketDataHub = options.marketDataHub || defaultMarketDataHub;
-    this.supportedSymbols = ["NSE:NIFTY50", "NSE:BANKNIFTY", "NSE:RELIANCE", "NSE:TCS", "NSE:HDFCBANK"];
+    this.marketRegimeClassifier = options.marketRegimeClassifier || defaultMarketRegimeClassifier;
+    this.supportedSymbols = ["NSE:NIFTY50", "NSE:BANKNIFTY", "NSE:RELIANCE", "NSE:TCS", "NSE:HDFCBANK", "NSE:NIFTYBEES"];
   }
 
   /**
@@ -25,7 +28,7 @@ class AlphaIndiaAgent {
   }
 
   /**
-   * Analyzes an instrument and generates a trading opportunity if conditions match.
+   * Analyzes an instrument and generates a trading opportunity across all 4 regimes.
    */
   analyzeMarket({ symbol = "NSE:NIFTY50", bars15m = null }) {
     if (!this.supportedSymbols.includes(symbol)) {
@@ -42,28 +45,69 @@ class AlphaIndiaAgent {
     const ema21 = this.marketDataEngine.calculateEMA(prices, 21);
     const rsi = this.marketDataEngine.calculateRSI(prices, 14);
     const atr = this.marketDataEngine.calculateATR(bars, 14);
+    const bands = this.marketDataEngine.calculateBollingerBands(prices, 20, 2);
 
     const idx = bars.length - 1;
     const currentPrice = prices[idx];
     const currentAtr = atr[idx] || (currentPrice * 0.01);
     const currentRsi = rsi[idx] || 50;
+    const currentBand = bands[idx] || { upper: currentPrice * 1.02, lower: currentPrice * 0.98 };
 
-    // 1-Hour Macro Trend Resampling
-    const bars1h = this.marketDataEngine.resampleBars(bars, 4);
-    const prices1h = bars1h.map((b) => b.close);
-    const ema1h_20 = this.marketDataEngine.calculateEMA(prices1h, 20);
-    const isMacroBullish = bars1h.length >= 20 ? prices1h[prices1h.length - 1] > ema1h_20[prices1h.length - 1] : currentPrice > ema21[idx];
+    // 1. Classify Market Regime using Sovereign Classifier
+    const regimeAssessment = this.marketRegimeClassifier.classifyRegime(bars);
+    const { regime, riskAdjustmentFactor, confidence } = regimeAssessment;
 
-    // Setup: 15m Momentum Cross in direction of 1h Trend
+    // 2. High-Volatility / Uncertain Regime: Strict Capital Protection Gate
+    if (regime === "HIGH_VOLATILITY_UNCERTAIN" && riskAdjustmentFactor === 0.0) {
+      return {
+        agentId: this.agentId,
+        symbol,
+        opportunity: null,
+        regime,
+        reason: "STAND_ASIDE_VOLATILITY_SHOCK",
+        regimeAssessment
+      };
+    }
+
     let side = null;
     let rationale = "";
+    let confidenceScore = confidence || 80;
 
-    if (isMacroBullish && ema9[idx] > ema21[idx] && currentRsi >= 52 && currentRsi <= 68) {
-      side = "BUY";
-      rationale = "1H macro uptrend confirmed; 15M EMA 9 > 21 with constructive RSI momentum.";
-    } else if (!isMacroBullish && ema9[idx] < ema21[idx] && currentRsi <= 48 && currentRsi >= 32) {
-      side = "SELL";
-      rationale = "1H macro downtrend confirmed; 15M EMA 9 < 21 with downward continuation pressure.";
+    // 3. Regime-Driven Bi-Directional Decision Engine
+    if (regime === "BULLISH") {
+      // Trend-following Long: 15M EMA 9 > 21 with RSI constructive momentum
+      if (ema9[idx] > ema21[idx] && currentRsi >= 48) {
+        side = "BUY";
+        rationale = "BULLISH_MOMENTUM: Macro uptrend confirmed; 15M EMA 9 > 21 with constructive RSI continuation.";
+        confidenceScore = Math.max(confidenceScore, 84);
+      }
+    } else if (regime === "BEARISH") {
+      // Trend-following Short: 15M EMA 9 < 21 with RSI downward momentum
+      if (ema9[idx] < ema21[idx] && currentRsi <= 52) {
+        side = "SELL";
+        rationale = "BEARISH_BREAKDOWN: Macro downtrend confirmed; 15M EMA 9 < 21 with downward continuation pressure.";
+        confidenceScore = Math.max(confidenceScore, 84);
+      }
+    } else if (regime === "SIDEWAYS") {
+      // Range-bound Mean Reversion
+      if (currentPrice <= currentBand.lower && currentRsi <= 35) {
+        side = "BUY";
+        rationale = "SIDEWAYS_MEAN_REVERSION_BUY: Price pierced lower Bollinger band in range-bound market with oversold RSI.";
+        confidenceScore = Math.max(confidenceScore, 78);
+      } else if (currentPrice >= currentBand.upper && currentRsi >= 65) {
+        side = "SELL";
+        rationale = "SIDEWAYS_MEAN_REVERSION_SHORT: Price pierced upper Bollinger band in range-bound market with overbought RSI.";
+        confidenceScore = Math.max(confidenceScore, 78);
+      }
+    } else if (regime === "HIGH_VOLATILITY_UNCERTAIN" && riskAdjustmentFactor > 0.0) {
+      // Reduced-size volatility momentum breakout with wide stop
+      if (ema9[idx] > ema21[idx] && currentRsi > 55) {
+        side = "BUY";
+        rationale = "HIGH_VOLATILITY_REDUCED_LONG: Volatility expansion with bullish directional bias (50% size limit).";
+      } else if (ema9[idx] < ema21[idx] && currentRsi < 45) {
+        side = "SELL";
+        rationale = "HIGH_VOLATILITY_REDUCED_SHORT: Volatility expansion with bearish directional bias (50% size limit).";
+      }
     }
 
     if (!side) {
@@ -71,34 +115,51 @@ class AlphaIndiaAgent {
         agentId: this.agentId,
         symbol,
         opportunity: null,
-        regime: isMacroBullish ? "BULLISH_CONSOLIDATION" : "BEARISH_CONSOLIDATION",
-        reason: "NO_CLEAR_TRIGGER"
+        regime,
+        reason: "NO_CLEAR_REGIME_TRIGGER",
+        regimeAssessment
       };
     }
 
     // Dynamic ATR-based Stop-Loss & Take-Profit Calculation
-    const stopLossDistance = Number((currentAtr * 1.5).toFixed(2));
-    const stopLoss = side === "BUY" ? Number((currentPrice - stopLossDistance).toFixed(2)) : Number((currentPrice + stopLossDistance).toFixed(2));
-    const targetDistance = Number((stopLossDistance * 2.0).toFixed(2)); // 1:2 Risk to Reward
-    const takeProfit = side === "BUY" ? Number((currentPrice + targetDistance).toFixed(2)) : Number((currentPrice - targetDistance).toFixed(2));
+    const stopDistanceMultiplier = regime === "HIGH_VOLATILITY_UNCERTAIN" ? 2.0 : 1.5;
+    const targetMultiplier = regime === "SIDEWAYS" ? 1.5 : 2.0;
+
+    const stopLossDistance = Number((currentAtr * stopDistanceMultiplier).toFixed(2));
+    const stopLoss = side === "BUY"
+      ? Number((currentPrice - stopLossDistance).toFixed(2))
+      : Number((currentPrice + stopLossDistance).toFixed(2));
+
+    const targetDistance = Number((stopLossDistance * targetMultiplier).toFixed(2));
+    const takeProfit = side === "BUY"
+      ? Number((currentPrice + targetDistance).toFixed(2))
+      : Number((currentPrice - targetDistance).toFixed(2));
+
+    // Base quantity sizing scaled by risk adjustment factor & 18% capital target (strictly obeying 20-25% concentration cap)
+    const targetNotional = 18000;
+    const baseQuantity = Math.max(1, Math.floor(targetNotional / currentPrice));
+    const suggestedQuantity = Math.max(1, Math.floor(baseQuantity * (riskAdjustmentFactor || 1.0)));
 
     return {
       agentId: this.agentId,
       agentName: this.agentName,
       symbol,
+      regime,
+      regimeAssessment,
       opportunity: {
         symbol,
         market: "india",
         jurisdiction: "IN",
+        regime,
         side,
         entryPrice: currentPrice,
         stopLoss,
         takeProfit,
-        riskRewardRatio: 2.0,
-        confidenceScore: 82,
+        riskRewardRatio: targetMultiplier,
+        confidenceScore,
         timeframe: "15m",
         rationale,
-        suggestedQuantity: Math.max(1, Math.floor(100000 / currentPrice)),
+        suggestedQuantity,
         timestamp: bars[idx].timestamp
       }
     };

@@ -15,6 +15,8 @@ const { defaultWorkspaceManager } = require("../trading/workspaces/workspaceMana
 const { defaultSaasLicenseManager } = require("../trading/licensing/saasLicenseManager");
 const { defaultPilotService } = require("../trading/commercial/pilotService");
 const { defaultPortfolioManager } = require("../trading/shared/portfolioManager");
+const { defaultForwardExperimentManager } = require("../trading/experiments/forwardExperimentManager");
+const { defaultTradeAssistService } = require("../trading/signals/tradeAssistService");
 const authContextService = require("../services/authContextService");
 
 class CommercialTradingController {
@@ -313,6 +315,80 @@ class CommercialTradingController {
     }
   }
 
+  async getForwardExperiment(req, res) {
+    try {
+      const summary = defaultForwardExperimentManager.getExperimentSummary();
+      return res.status(200).json({
+        success: true,
+        experiment: summary
+      });
+    } catch (err) {
+      return res.status(500).json({ success: false, error: err.message });
+    }
+  }
+
+  // ── TRACK Q: UNIVERSAL TRADE INTELLIGENCE & ASSIST ──
+
+  async getActiveSignals(req, res) {
+    try {
+      const signals = defaultTradeAssistService.getActiveSignals();
+      return res.status(200).json({
+        success: true,
+        count: signals.length,
+        signals
+      });
+    } catch (err) {
+      return res.status(500).json({ success: false, error: err.message });
+    }
+  }
+
+  async getSignalAnalytics(req, res) {
+    try {
+      const analytics = defaultTradeAssistService.getSignalAnalytics();
+      return res.status(200).json({
+        success: true,
+        analytics
+      });
+    } catch (err) {
+      return res.status(500).json({ success: false, error: err.message });
+    }
+  }
+
+  async confirmManualExecution(req, res) {
+    try {
+      const { signalId } = req.params;
+      const { filledPrice, filledQuantity, userNotes } = req.body || {};
+      const updated = defaultTradeAssistService.confirmManualExecution({
+        signalId,
+        filledPrice,
+        filledQuantity,
+        userNotes
+      });
+      return res.status(200).json({
+        success: true,
+        message: "Manual execution confirmed by user",
+        signal: updated
+      });
+    } catch (err) {
+      return res.status(400).json({ success: false, error: err.message });
+    }
+  }
+
+  async cancelTradeSignal(req, res) {
+    try {
+      const { signalId } = req.params;
+      const { reason } = req.body || {};
+      const cancelled = defaultTradeAssistService.cancelSignal(signalId, reason);
+      return res.status(200).json({
+        success: true,
+        message: "Signal cancelled",
+        signal: cancelled
+      });
+    } catch (err) {
+      return res.status(400).json({ success: false, error: err.message });
+    }
+  }
+
   async getTradeHistory(req, res) {
     try {
       const context = req.garudaContext || (await authContextService.resolveRequestContext(req));
@@ -530,6 +606,55 @@ class CommercialTradingController {
       if (!licenseId) return res.status(400).json({ success: false, error: "licenseId required" });
       const result = defaultSaasLicenseManager.revokeLicense(licenseId);
       return res.status(200).json({ success: true, ...result });
+    } catch (err) {
+      return res.status(500).json({ success: false, error: err.message });
+    }
+  }
+
+  // ── CTP-02.3: CLOUD AUTONOMOUS MARKET DESK & TELEGRAM DISPATCH ──
+
+  async getCloudDeskStatus(req, res) {
+    try {
+      const { defaultCloudMarketDesk } = require("../trading/cloud/cloudAutonomousMarketDesk");
+      const status = defaultCloudMarketDesk.getStatus();
+      return res.status(200).json({ success: true, status });
+    } catch (err) {
+      return res.status(500).json({ success: false, error: err.message });
+    }
+  }
+
+  async triggerPreMarketBriefing(req, res) {
+    try {
+      const { defaultCloudMarketDesk } = require("../trading/cloud/cloudAutonomousMarketDesk");
+      const force = req.body?.force === true;
+      const result = await defaultCloudMarketDesk.generateAndDispatchPreMarketBriefing(force);
+      return res.status(200).json({ success: true, ...result });
+    } catch (err) {
+      return res.status(500).json({ success: false, error: err.message });
+    }
+  }
+
+  async triggerMarketCloseReport(req, res) {
+    try {
+      const { defaultCloudMarketDesk } = require("../trading/cloud/cloudAutonomousMarketDesk");
+      const force = req.body?.force === true;
+      const result = await defaultCloudMarketDesk.generateAndDispatchMarketCloseReport(force);
+      return res.status(200).json({ success: true, ...result });
+    } catch (err) {
+      return res.status(500).json({ success: false, error: err.message });
+    }
+  }
+
+  async getCloudDeskAlerts(req, res) {
+    try {
+      const fs = require("fs");
+      const path = require("path");
+      const alertLogPath = path.join(__dirname, "../../data/trading/cloud_alert_log.json");
+      let logs = [];
+      if (fs.existsSync(alertLogPath)) {
+        logs = JSON.parse(fs.readFileSync(alertLogPath, "utf8"));
+      }
+      return res.status(200).json({ success: true, count: logs.length, alerts: logs });
     } catch (err) {
       return res.status(500).json({ success: false, error: err.message });
     }

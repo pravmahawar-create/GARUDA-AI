@@ -294,6 +294,15 @@ if (String(process.env.GARUDA_KEEPALIVE ?? "true").toLowerCase() !== "false") {
             console.error("[GARUDA] Cloud Quant Scheduler boot failed:", e.message);
         }
 
+        // ── 24/7 Autonomous Cloud Market Desk (Render Cloud 24x7) ──
+        try {
+            const { defaultCloudMarketDesk } = require("./src/trading/cloud/cloudAutonomousMarketDesk");
+            defaultCloudMarketDesk.start();
+            console.log("[GARUDA] 🦅 24/7 Autonomous Cloud Market Desk armed.");
+        } catch (e) {
+            console.error("[GARUDA] Cloud Market Desk boot failed:", e.message);
+        }
+
         // ── 24/7 Autonomous Outbound Flywheel Daemon (Render Cloud 24x7) ──
         const flywheelEnabled = String(process.env.GARUDA_FLYWHEEL_DAEMON ?? "true").toLowerCase() === "true";
         if (flywheelEnabled) {

@@ -1,6 +1,7 @@
 import React from "react";
 import {
   FiActivity,
+  FiZap,
   FiCpu,
   FiBarChart2,
   FiSliders,
@@ -20,6 +21,7 @@ import { THEME } from "./tradingTheme";
 
 export const NAV_ITEMS = [
   { id: "overview", label: "Overview", icon: FiActivity, badge: "CORE" },
+  { id: "trade_assist", label: "Trade Intelligence", icon: FiZap, badge: "ASSIST" },
   { id: "fleet", label: "Agent Command", icon: FiCpu, badge: "5 LIVE" },
   { id: "market_intel", label: "Market Intelligence", icon: FiBarChart2 },
   { id: "strategy_lab", label: "Strategy Lab", icon: FiSliders },

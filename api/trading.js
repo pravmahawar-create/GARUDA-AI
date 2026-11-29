@@ -200,6 +200,60 @@ module.exports = async function handler(req, res) {
       return res.status(200).json({ success: true, ...result });
     }
 
+    // GET /api/trading/forward-experiment
+    if (req.method === "GET" && resource === "forward-experiment") {
+      const { defaultForwardExperimentManager } = require("../src/trading/experiments/forwardExperimentManager");
+      return res.status(200).json({
+        success: true,
+        experiment: defaultForwardExperimentManager.getExperimentSummary()
+      });
+    }
+
+    // GET /api/trading/signals/active or /api/trading/signals/analytics
+    if (resource === "signals") {
+      const { defaultTradeAssistService } = require("../src/trading/signals/tradeAssistService");
+      if (req.method === "GET" && idOrSubAction === "active") {
+        const signals = defaultTradeAssistService.getActiveSignals();
+        return res.status(200).json({ success: true, count: signals.length, signals });
+      }
+      if (req.method === "GET" && idOrSubAction === "analytics") {
+        return res.status(200).json({ success: true, analytics: defaultTradeAssistService.getSignalAnalytics() });
+      }
+      if (req.method === "POST" && idOrSubAction && subAction === "manual-confirm") {
+        const body = typeof req.body === "string" ? JSON.parse(req.body) : (req.body || {});
+        const updated = defaultTradeAssistService.confirmManualExecution({
+          signalId: idOrSubAction,
+          filledPrice: body.filledPrice,
+          filledQuantity: body.filledQuantity,
+          userNotes: body.userNotes
+        });
+        return res.status(200).json({ success: true, signal: updated });
+      }
+      if (req.method === "POST" && idOrSubAction && subAction === "cancel") {
+        const body = typeof req.body === "string" ? JSON.parse(req.body) : (req.body || {});
+        const cancelled = defaultTradeAssistService.cancelSignal(idOrSubAction, body.reason);
+        return res.status(200).json({ success: true, signal: cancelled });
+      }
+    }
+
+    // GET /api/trading/cloud-desk/status or trigger endpoints
+    if (resource === "cloud-desk") {
+      const { defaultCloudMarketDesk } = require("../src/trading/cloud/cloudAutonomousMarketDesk");
+      if (req.method === "GET" && idOrSubAction === "status") {
+        return res.status(200).json({ success: true, status: defaultCloudMarketDesk.getStatus() });
+      }
+      if (req.method === "POST" && idOrSubAction === "trigger-briefing") {
+        const body = typeof req.body === "string" ? JSON.parse(req.body) : (req.body || {});
+        const result = await defaultCloudMarketDesk.generateAndDispatchPreMarketBriefing(body.force === true);
+        return res.status(200).json({ success: true, ...result });
+      }
+      if (req.method === "POST" && idOrSubAction === "trigger-close-report") {
+        const body = typeof req.body === "string" ? JSON.parse(req.body) : (req.body || {});
+        const result = await defaultCloudMarketDesk.generateAndDispatchMarketCloseReport(body.force === true);
+        return res.status(200).json({ success: true, ...result });
+      }
+    }
+
     // GET /api/trading/portfolio
     if (req.method === "GET" && resource === "portfolio") {
       const tenantId = context?.tenantId || (req.query && req.query.tenantId) || "internal_agents";

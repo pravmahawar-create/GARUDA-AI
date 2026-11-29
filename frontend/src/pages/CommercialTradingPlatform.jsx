@@ -47,6 +47,7 @@ import DataSourcesView from "../components/trading/DataSourcesView";
 import WorkspacesView from "../components/trading/WorkspacesView";
 import LicensingView from "../components/trading/LicensingView";
 import SystemHealthView from "../components/trading/SystemHealthView";
+import TradeAssistView from "../components/trading/TradeAssistView";
 import { THEME } from "../components/trading/tradingTheme";
 
 const API_BASE = "/api/trading";
@@ -738,6 +739,11 @@ export default function CommercialTradingPlatform() {
               tradeHistory={tradeHistory}
               onNavigateTab={handleSelectTab}
             />
+          )}
+
+          {/* TAB 1.5: TRADE INTELLIGENCE & EXECUTION ASSIST */}
+          {activeTab === "trade_assist" && (
+            <TradeAssistView apiBase={API_BASE} />
           )}
 
           {/* TAB 2: FIVE-AGENT COMMAND CENTER */}

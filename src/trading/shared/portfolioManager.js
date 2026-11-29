@@ -231,6 +231,13 @@ class PortfolioManager {
           triggeredExits.push({ position: pos, reason: "TAKE_PROFIT_TRIGGERED", exitPrice: currentPrice });
         }
       }
+
+      // Liquidation / Margin Call Simulation (Loss >= 80% of allocated position margin)
+      const positionNotional = pos.quantity * pos.entryPrice;
+      const maintenanceMarginBreached = pos.unrealizedPnl <= -0.80 * positionNotional;
+      if (maintenanceMarginBreached) {
+        triggeredExits.push({ position: pos, reason: "LIQUIDATION_MARGIN_CALL", exitPrice: currentPrice });
+      }
     }
 
     // Recalculate total unrealized P&L and Drawdown

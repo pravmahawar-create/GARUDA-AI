@@ -103,6 +103,19 @@ router.get("/market-data/bars", resolveContext, controller.getMarketDataBars);
 
 // Portfolio Summary & Open Positions
 router.get("/portfolio", resolveContext, controller.getPortfolio);
+router.get("/forward-experiment", resolveContext, controller.getForwardExperiment);
+
+// Universal Trade Intelligence & Execution Assist Signals
+router.get("/signals/active", resolveContext, controller.getActiveSignals);
+router.get("/signals/analytics", resolveContext, controller.getSignalAnalytics);
+router.post("/signals/:signalId/manual-confirm", resolveContext, controller.confirmManualExecution);
+router.post("/signals/:signalId/cancel", resolveContext, controller.cancelTradeSignal);
+
+// ── CTP-02.3: CLOUD AUTONOMOUS MARKET DESK & TELEGRAM DISPATCH ──
+router.get("/cloud-desk/status", resolveContext, controller.getCloudDeskStatus);
+router.get("/cloud-desk/alerts", resolveContext, controller.getCloudDeskAlerts);
+router.post("/cloud-desk/trigger-briefing", requireFounder, controller.triggerPreMarketBriefing);
+router.post("/cloud-desk/trigger-close-report", requireFounder, controller.triggerMarketCloseReport);
 
 // Trade History & CSV Export
 router.get("/trade-history", resolveContext, controller.getTradeHistory);

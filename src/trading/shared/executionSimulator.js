@@ -89,6 +89,20 @@ class ExecutionSimulator {
   }
 
   /**
+   * Models perpetual derivative funding rate charges across 8-hour funding epochs.
+   */
+  calculateCryptoFundingCost({ notional, fundingRate = 0.0001, hoursHeld = 8 }) {
+    const epochs = Math.max(1, Math.floor(hoursHeld / 8));
+    const fundingFee = Number((notional * fundingRate * epochs).toFixed(4));
+    return {
+      epochs,
+      fundingRate,
+      fundingFee,
+      currency: "USDT"
+    };
+  }
+
+  /**
    * Models realistic slippage based on asset volatility and order side.
    */
   calculateSlippage({ symbol, side, price, volatilityBps = 10, seed = null }) {

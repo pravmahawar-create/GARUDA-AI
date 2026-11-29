@@ -16,6 +16,7 @@ const { defaultRiskSentinel } = require("./riskSentinel");
 const { defaultExecutionSimulator } = require("../shared/executionSimulator");
 const { defaultPortfolioManager } = require("../shared/portfolioManager");
 const { defaultEventBus } = require("../shared/eventBus");
+const { defaultTradeAssistService } = require("../signals/tradeAssistService");
 
 class AgentOrchestrator {
   constructor(options = {}) {
@@ -27,6 +28,7 @@ class AgentOrchestrator {
     this.simulator = options.simulator || defaultExecutionSimulator;
     this.portfolioManager = options.portfolioManager || defaultPortfolioManager;
     this.eventBus = options.eventBus || defaultEventBus;
+    this.tradeAssistService = options.tradeAssistService || defaultTradeAssistService;
 
     this.latestOpportunities = [];
     this.fleetDaemonTimer = null;
@@ -324,24 +326,39 @@ class AgentOrchestrator {
 
     this.latestOpportunities = opportunities;
 
-    // 5. Route Opportunities through RiskSentinel & Execute Paper Trades
+    // 5. Route Opportunities through Trade Assist & RiskSentinel
     for (const opp of opportunities) {
       this.eventBus.emit("OPPORTUNITY_GENERATED", opp);
 
-      const riskEvaluation = this.riskSentinel.evaluateProposal({
-        tenantId,
+      // Create Universal Trade Signal Contract (Mode B: Trade Assist)
+      const signalContract = this.tradeAssistService.createSignalContract({
         agentId: opp.agent,
         symbol: opp.symbol,
-        side: opp.side,
-        quantity: opp.suggestedQuantity,
-        entryPrice: opp.entryPrice,
+        exchange: opp.symbol.startsWith("BINANCE:") ? "BINANCE" : "NSE",
+        assetClass: opp.symbol.startsWith("BINANCE:") ? "CRYPTO_DERIVATIVE" : "EQUITY_INDEX",
+        market: opp.market || "india",
+        jurisdiction: opp.jurisdiction || "IN",
+        regime: opp.regime || "SIDEWAYS",
+        direction: opp.side === "BUY" ? "LONG" : "SHORT",
+        action: opp.side,
+        strategy: opp.strategy || "REGIME_MOMENTUM_BREAKOUT",
+        timeframe: opp.timeframe || "15m",
+        currentPrice: opp.entryPrice,
         stopLoss: opp.stopLoss,
-        market: opp.market,
-        jurisdiction: opp.jurisdiction
+        target1: opp.takeProfit,
+        suggestedQuantity: opp.suggestedQuantity,
+        availableCapital: 100000,
+        rationale: opp.rationale,
+        dataTimestamp: opp.timestamp
       });
 
-      if (riskEvaluation.approved) {
-        this.eventBus.emit("RISK_SENTINEL_APPROVED", { opp, decision: riskEvaluation });
+      // Process and Validate through RiskSentinel
+      const publishResult = this.tradeAssistService.processAndPublishSignal(signalContract, tenantId);
+      opp.tradeSignal = publishResult.signal;
+      opp.formattedAlert = publishResult.formattedAlert;
+
+      if (publishResult.approved) {
+        this.eventBus.emit("RISK_SENTINEL_APPROVED", { opp, decision: publishResult.signal.riskSentinelEvaluation });
 
         // Deterministic order idempotency key
         const idempotencyKey = crypto
@@ -374,6 +391,10 @@ class AgentOrchestrator {
             idempotencyKey
           });
 
+          // Mark Signal Execution Status as PAPER_EXECUTED
+          publishResult.signal.executionStatus = "PAPER_EXECUTED";
+          this.tradeAssistService.persistToDisk();
+
           const reg = this.agentRegistry.get(opp.agent);
           if (reg) reg.executedTradesCount++;
 
@@ -384,6 +405,7 @@ class AgentOrchestrator {
             agent: opp.agent,
             executionPrice: executed.executionPrice,
             transactionCosts: executed.transactionCosts.totalCost,
+            signalId: publishResult.signal.signalId,
             idempotencyKey
           });
         } catch (orderErr) {
@@ -395,12 +417,13 @@ class AgentOrchestrator {
           });
         }
       } else {
-        this.eventBus.emit("RISK_SENTINEL_REJECTED", { opp, decision: riskEvaluation });
+        this.eventBus.emit("RISK_SENTINEL_REJECTED", { opp, decision: publishResult.signal.riskSentinelEvaluation });
         executionResults.push({
           status: "REJECTED_BY_RISK_SENTINEL",
           symbol: opp.symbol,
           agent: opp.agent,
-          reason: riskEvaluation.reason
+          signalId: publishResult.signal.signalId,
+          reason: publishResult.reason
         });
       }
     }
