@@ -5,7 +5,7 @@
   "cleanUrls": true,
   "headers": [
     {
-      "source": "/(.*\\.html|/|/chat.*|/login.*|/app.*|/cybershield.*|/founder.*|/quant.*|/finance.*|/bot-verse.*|/pawan.*|/astra.*|/kids-play.*|/kids-app.*|/dost.*|/sahayak.*|/war-room.*|/constituency.*)",
+      "source": "/(.*\\.html|/|/chat.*|/login.*|/app.*|/cybershield.*|/founder.*|/quant.*|/trading.*|/finance.*|/bot-verse.*|/pawan.*|/astra.*|/kids-play.*|/kids-app.*|/dost.*|/sahayak.*|/war-room.*|/constituency.*)",
       "headers": [
         {
           "key": "Cache-Control",
@@ -136,6 +136,14 @@
       "destination": "/api/war-room"
     },
     {
+      "source": "/api/trading/:path*",
+      "destination": "/api/trading"
+    },
+    {
+      "source": "/api/trading",
+      "destination": "/api/trading"
+    },
+    {
       "source": "/api/:path*",
       "destination": "https://garuda-ai-xfif.onrender.com/api/:path*"
     },
@@ -181,6 +189,14 @@
     },
     {
       "source": "/finance/quant",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/trading/:path*",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/trading",
       "destination": "/index.html"
     },
     {

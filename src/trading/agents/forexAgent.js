@@ -1,0 +1,108 @@
+/**
+ * 🦅 GARUDA OS — COMMERCIAL TRADING PLATFORM (CTP-02)
+ * Track B4: GARUDA Forex Intelligence Agent
+ * Specializes in Permitted Currency Pairs & Macro Spread Analytics
+ * Respects RBI / FEMA Regulatory Guidelines for Indian Jurisdiction
+ */
+
+const { defaultMarketDataEngine } = require("../shared/marketDataEngine");
+const { defaultInstrumentRegistry } = require("../shared/instrumentRegistry");
+const { defaultMarketDataHub } = require("../connectors/marketDataHub");
+
+class ForexAgent {
+  constructor(options = {}) {
+    this.agentId = "forex_agent";
+    this.agentName = "GARUDA Forex Intelligence Agent";
+    this.marketDataEngine = options.marketDataEngine || defaultMarketDataEngine;
+    this.instrumentRegistry = options.instrumentRegistry || defaultInstrumentRegistry;
+    this.marketDataHub = options.marketDataHub || defaultMarketDataHub;
+    this.supportedSymbols = ["NSE:USDINR", "NSE:EURINR", "FX:EURUSD"];
+  }
+
+  async loadMarketBars(symbol = "NSE:USDINR", timeframe = "15M", options = {}) {
+    return this.marketDataHub.fetchBars(symbol, timeframe, options);
+  }
+
+  analyzeMarket({ symbol = "NSE:USDINR", bars15m = null, clientJurisdiction = "IN" }) {
+    if (!this.supportedSymbols.includes(symbol)) {
+      return { agentId: this.agentId, symbol, opportunity: null, reason: "UNSUPPORTED_CURRENCY_PAIR" };
+    }
+
+    const isFemaCompliant = this.instrumentRegistry.isFemaCompliant(symbol);
+    // If client is in India, enforce FEMA compliance check
+    if (clientJurisdiction === "IN" && !isFemaCompliant) {
+      return {
+        agentId: this.agentId,
+        symbol,
+        opportunity: null,
+        femaRestricted: true,
+        reason: `FEMA_COMPLIANCE_RESTRICTION: ${symbol} is an offshore unpermitted pairing for domestic Indian residents. Only exchange-traded pairs (e.g. NSE:USDINR) permitted.`
+      };
+    }
+
+    const bars = bars15m || this.marketDataEngine.generateSyntheticBars({ symbol, startPrice: symbol.includes("INR") ? 84.5 : 1.08, count: 60, intervalMinutes: 15 });
+    if (bars.length < 30) {
+      return { agentId: this.agentId, symbol, opportunity: null, reason: "INSUFFICIENT_BARS" };
+    }
+
+    const prices = bars.map((b) => b.close);
+    const ema20 = this.marketDataEngine.calculateEMA(prices, 20);
+    const rsi = this.marketDataEngine.calculateRSI(prices, 14);
+    const atr = this.marketDataEngine.calculateATR(bars, 14);
+
+    const idx = bars.length - 1;
+    const currentPrice = prices[idx];
+    const currentAtr = atr[idx] || (currentPrice * 0.002);
+    const currentRsi = rsi[idx] || 50;
+
+    let side = null;
+    let rationale = "";
+
+    // Trend continuation in FX
+    if (currentPrice > ema20[idx] && currentRsi > 54 && currentRsi < 68) {
+      side = "BUY";
+      rationale = "Currency pair trending above 20 EMA with positive spread momentum.";
+    } else if (currentPrice < ema20[idx] && currentRsi < 46 && currentRsi > 32) {
+      side = "SELL";
+      rationale = "Downward currency trend below 20 EMA.";
+    }
+
+    if (!side) {
+      return { agentId: this.agentId, symbol, opportunity: null, reason: "NO_CLEAR_FX_TREND" };
+    }
+
+    const stopDistance = Number((currentAtr * 1.5).toFixed(4));
+    const stopLoss = side === "BUY" ? Number((currentPrice - stopDistance).toFixed(4)) : Number((currentPrice + stopDistance).toFixed(4));
+    const targetDistance = Number((stopDistance * 2.0).toFixed(4));
+    const takeProfit = side === "BUY" ? Number((currentPrice + targetDistance).toFixed(4)) : Number((currentPrice - targetDistance).toFixed(4));
+
+    return {
+      agentId: this.agentId,
+      agentName: this.agentName,
+      opportunity: {
+        symbol,
+        market: symbol.startsWith("NSE:") ? "india" : "international",
+        jurisdiction: clientJurisdiction,
+        femaCompliant: isFemaCompliant,
+        side,
+        entryPrice: currentPrice,
+        stopLoss,
+        takeProfit,
+        riskRewardRatio: 2.0,
+        confidenceScore: 76,
+        timeframe: "15m",
+        estimatedSpreadPips: symbol.includes("INR") ? "0.25p" : "1.2p",
+        rationale,
+        suggestedQuantity: symbol.includes("INR") ? 10 : 1000,
+        timestamp: bars[idx].timestamp
+      }
+    };
+  }
+}
+
+const defaultForexAgent = new ForexAgent();
+
+module.exports = {
+  ForexAgent,
+  defaultForexAgent
+};
