@@ -81,30 +81,50 @@ router.post("/checkout", async (req, res) => {
 
     // Dost referral passthrough
     const dostRef = ref ? String(ref).slice(0, 40) : null;
+    const upiId = String(process.env.GARUDA_LOCAL_UPI_ID || "").trim();
+    const upiName = String(process.env.GARUDA_LOCAL_UPI_NAME || "GARUDA OS").trim();
+    const upiNote = `GARUDA ${license.toUpperCase()}${dostRef ? ` ref:${dostRef}` : ""}`;
+    const upiDeepLink = upiId
+      ? `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(upiName)}&am=${amountInr}&cu=INR&tn=${encodeURIComponent(upiNote)}`
+      : null;
+
     const selectedGateway = String(gateway || "razorpay").toLowerCase();
     let paymentUrl = razorpayUrl;
-    if ((selectedGateway === "lemonsqueezy" || selectedGateway === "lemon") && lemonSqueezyUrl) paymentUrl = lemonSqueezyUrl;
+    if (selectedGateway === "upi" && upiDeepLink) paymentUrl = upiDeepLink;
+    else if ((selectedGateway === "lemonsqueezy" || selectedGateway === "lemon") && lemonSqueezyUrl) paymentUrl = lemonSqueezyUrl;
     else if (selectedGateway === "gumroad" && gumroadUrl) paymentUrl = gumroadUrl;
     else if (selectedGateway === "github") paymentUrl = githubMarketplaceUrl;
     else if (selectedGateway === "lemonsqueezy" && !lemonSqueezyUrl) paymentUrl = razorpayUrl; // fallback if store not yet created
     else if (selectedGateway === "gumroad" && !gumroadUrl) paymentUrl = razorpayUrl;
 
-    // Append Dost ref for attribution (all gateways support ?ref=)
+    // Append Dost ref for attribution (all web gateways support ?ref=; UPI deep links use tn=)
     const withRef = (url) => dostRef ? `${url}${url.includes("?") ? "&" : "?"}ref=${encodeURIComponent(dostRef)}` : url;
+    const resolvedPaymentUrl = paymentUrl.startsWith("upi://") ? paymentUrl : withRef(paymentUrl);
 
     return res.json({
       success: true,
       license,
       amountInr,
       amountUsd,
-      paymentUrl: withRef(paymentUrl),
+      paymentUrl: resolvedPaymentUrl,
+      upi: upiId ? {
+        enabled: true,
+        upiId,
+        payeeName: upiName,
+        amountInr,
+        currency: "INR",
+        deepLink: upiDeepLink,
+        note: upiNote,
+      } : { enabled: false },
       gateways: {
+        upi: upiDeepLink,
         razorpay: withRef(razorpayUrl),
         lemonsqueezy: lemonSqueezyUrl ? withRef(lemonSqueezyUrl) : null,
         gumroad: gumroadUrl ? withRef(gumroadUrl) : null,
         github: githubMarketplaceUrl,
       },
       availableGateways: {
+        upi: Boolean(upiDeepLink),
         razorpay: true,
         lemonsqueezy: !!lemonSqueezyUrl,
         gumroad: !!gumroadUrl,

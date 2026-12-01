@@ -446,13 +446,26 @@ async function publicPaymentByReference(ref, context = {}) {
     { env: context.env || process.env, transport: context.transport }
   );
 
+  const env = context.env || process.env;
+  const currency = String(mission.payment.currency || "INR");
+  const amount = Number(mission.payment.amount);
+  const upiId = currency === "INR" ? String(env.GARUDA_LOCAL_UPI_ID || "").trim() : "";
+  const upiName = String(env.GARUDA_LOCAL_UPI_NAME || "GARUDA OS").trim();
+  const title = String((mission.opportunity && (mission.opportunity.title || mission.opportunity.description)) || "GARUDA service").slice(0, 120);
+  const upiDeepLink = upiId
+    ? `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(upiName)}&am=${amount}&cu=INR&tn=${encodeURIComponent(`GARUDA ${String(ref).slice(0, 24)}`)}`
+    : null;
+
   return {
     reference: String(ref),
     missionId: String(mission._id),
-    title: String((mission.opportunity && (mission.opportunity.title || mission.opportunity.description)) || "GARUDA service").slice(0, 120),
-    amount: Number(mission.payment.amount),
-    currency: String(mission.payment.currency || "INR"),
+    title,
+    amount,
+    currency,
     paymentUrl: String(mission.payment.paymentUrl),
+    upiId: upiId || null,
+    upiName: upiId ? upiName : null,
+    upiDeepLink,
     status: paymentStatus && paymentStatus.status ? paymentStatus.status : String(mission.payment.status || "pending"),
     issuedAt: String(mission.payment.createdAt || ""),
     mode: String(mission.payment.mode || "")

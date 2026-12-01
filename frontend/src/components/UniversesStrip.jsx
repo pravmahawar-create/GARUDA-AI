@@ -1,5 +1,5 @@
 import React from "react";
-import { getPublicUniverses, STATUS } from "../config/universes";
+import { getPublicUniverses, RINGS, STATUS } from "../config/universes";
 
 const palette = {
   bg: "#04070a",
@@ -21,11 +21,11 @@ const GROUP_META = {
 
 export default function UniversesStrip({ onSelect }) {
   const publicUniverses = getPublicUniverses();
-  const groups = ["CREATE", "LIVE", "GROW", "FUTURE"];
-  const grouped = groups
-    .map((group) => ({
-      ...(GROUP_META[group] || { label: group, blurb: "" }),
-      universes: publicUniverses.filter((u) => u.group === group)
+  const grouped = RINGS
+    .map((ring) => ({
+      label: ring.name,
+      blurb: ring.blurb,
+      universes: publicUniverses.filter((u) => u.ring === ring.id)
     }))
     .filter((g) => g.universes.length > 0);
 

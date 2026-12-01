@@ -13,6 +13,7 @@ export default function SolutionDetail() {
   const [descInput, setDescInput] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
+  const [submitError, setSubmitError] = useState("");
 
   const solution = SOLUTIONS_DATA[slug] || SOLUTIONS_DATA["website-losing-leads-after-hours"];
 
@@ -34,13 +35,14 @@ export default function SolutionDetail() {
     if (!contactInput.trim()) return;
 
     setSubmitting(true);
+    setSubmitError("");
     trackEvent("quick_inquiry_submitted", {
       slug: solution.slug,
       contactType: contactInput.includes("@") ? "email" : "phone"
     });
 
     try {
-      await fetch("/api/inbound/project-scope", {
+      const response = await fetch("/api/inbound/project-scope", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -53,9 +55,13 @@ export default function SolutionDetail() {
           source: `solution_${solution.slug}`
         })
       });
+      const data = await response.json().catch(() => null);
+      if (!response.ok || (data && data.success === false)) {
+        throw new Error((data && (data.error || data.message)) || `Request failed (${response.status})`);
+      }
       setSubmitted(true);
-    } catch (_) {
-      setSubmitted(true);
+    } catch (err) {
+      setSubmitError(err.message || "Could not transmit inquiry right now. Please try AI Scoping Architect or email praveen@garudaos.in.");
     } finally {
       setSubmitting(false);
     }
@@ -295,6 +301,11 @@ export default function SolutionDetail() {
               >
                 {submitting ? "Transmitting..." : "Get 48-Hour Resolution Plan →"}
               </button>
+              {submitError && (
+                <div role="alert" style={{ background: PALETTE.redBg, border: "1px solid rgba(220, 38, 38, 0.3)", borderRadius: "8px", padding: "0.75rem 1rem", color: PALETTE.red, fontSize: "0.85rem", textAlign: "left" }}>
+                  {submitError}
+                </div>
+              )}
             </form>
           )}
 

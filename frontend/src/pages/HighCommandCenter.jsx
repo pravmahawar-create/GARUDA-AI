@@ -72,10 +72,12 @@ export default function HighCommandCenter({ onLogout }) {
   const handleExecuteProject = async (projectId) => {
     setExecutingProjectId(projectId);
     try {
-      const localKey = localStorage.getItem("garuda_founder_key") || "garuda_founder_secret_key_2026";
+      const localKey = localStorage.getItem("garuda_founder_key") || "";
+      const headers = { "Content-Type": "application/json" };
+      if (localKey) headers["x-founder-key"] = localKey;
       const res = await fetch(`/api/founder/command/projects/${projectId}/execute`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", "x-founder-key": localKey },
+        headers,
         credentials: "same-origin"
       });
       if (res.ok) {
@@ -93,13 +95,12 @@ export default function HighCommandCenter({ onLogout }) {
     if (isManual) setRefreshing(true);
     setError(null);
     try {
-      const localKey = localStorage.getItem("garuda_founder_key") || "garuda_founder_secret_key_2026";
+      const localKey = localStorage.getItem("garuda_founder_key") || "";
+      const headers = { "Content-Type": "application/json" };
+      if (localKey) headers["x-founder-key"] = localKey;
       const response = await fetch("/api/founder/command-center", {
         method: "GET",
-        headers: {
-          "Content-Type": "application/json",
-          "x-founder-key": localKey
-        },
+        headers,
         credentials: "same-origin"
       });
 

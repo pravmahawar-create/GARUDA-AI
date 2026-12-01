@@ -147,6 +147,8 @@ app.use("/api/installment", require("./routes/installmentRoutes"));
 app.get("/kist", (req, res) => res.redirect("/apps/kist/"));
 // GARUDA Sovereign Payment Orchestration & Treasury Infrastructure (V2.0)
 app.use("/api/fintech", require("./routes/fintechOrchestrationRoutes"));
+// GARUDA Commercial Trading Platform (CTP-01: Bot Studio, Signal Intelligence, Auto Execute)
+app.use("/api/trading", require("./routes/commercialTradingRoutes"));
 // GARUDA Merchant Operations Terminal API (Legal Eligibility, BSA Sec 63 Evidence & Growth Attribution)
 app.use("/api/merchant", require("./routes/merchantOpsRoutes"));
 // GARUDA Live Constituency Intelligence War Room & Commercial Command
@@ -190,6 +192,8 @@ app.use("/api/astra", require("./routes/astraRoutes"));
 app.use("/api/boilerplate", require("./routes/boilerplateRoutes"));
 // GARUDA API Marketplace — RapidAPI triage/whatsapp bundle ($9/$19)
 app.use("/api/marketplace", require("./routes/marketplaceRoutes"));
+// GARUDA Scout & Public Payment Link API (/api/scout/payment/:ref)
+app.use("/api/scout", safeRoute("./routes/scoutRoutes", "/api/scout"));
 // GARUDA Autonomous — single pane status + trigger (no daily manual)
   app.use("/api/autonomous", require("./routes/autonomousRoutes"));
   // GARUDA AEGIS — Autonomous External AI Agent Evaluation System

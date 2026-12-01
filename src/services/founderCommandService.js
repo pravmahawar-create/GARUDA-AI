@@ -29,8 +29,6 @@ try {
   customerAuth = null;
 }
 
-const TEST_FOUNDER_KEY = "garuda_founder_secret_key_2026";
-
 function safeEqual(left, right) {
   if (!left || !right) return false;
   const leftHash = crypto.createHash("sha256").update(String(left)).digest();
@@ -89,8 +87,7 @@ class FounderCommandService {
       process.env.GARUDA_FOUNDER_KEY,
       process.env.FOUNDER_SECRET,
       process.env.FOUNDER_SESSION_SECRET,
-      process.env.FOUNDER_ACCESS_PASSWORD,
-      TEST_FOUNDER_KEY
+      process.env.FOUNDER_ACCESS_PASSWORD
     ].filter(Boolean);
 
     if (candidateToken) {
@@ -112,30 +109,6 @@ class FounderCommandService {
         if (safeEqual(signature, expectedSig)) {
           return { authorized: true, method: "founder_session_cookie", actor: "founder" };
         }
-      }
-    }
-
-    // 3. Check Supabase Customer Token (Identify if non-founder user)
-    if (candidateToken) {
-      try {
-        const payloadStr = candidateToken.split(".")[1];
-        if (payloadStr) {
-          const payload = JSON.parse(Buffer.from(payloadStr, "base64url").toString("utf8"));
-          const email = String(payload.email || "").toLowerCase();
-          const demoEmail = String(process.env.GARUDA_DEMO_EMAIL || "demo@garudaos.in").toLowerCase();
-
-          if (email === demoEmail || email.includes("founder") || email.includes("pravmahawar")) {
-            return { authorized: true, method: "supabase_jwt_founder", actor: email };
-          } else if (payload.sub) {
-            // Valid token, but non-founder customer
-            throw Object.assign(new Error("Access denied. Founder privileges required."), {
-              statusCode: 403,
-              code: "FORBIDDEN"
-            });
-          }
-        }
-      } catch (err) {
-        if (err.statusCode === 403) throw err;
       }
     }
 

@@ -74,6 +74,16 @@ export default function BoilerplateStore() {
   };
 
   const [buyLoading, setBuyLoading] = useState(null);
+  const [checkoutModal, setCheckoutModal] = useState(null);
+  const [copiedUpi, setCopiedUpi] = useState(false);
+
+  const handleCopyUpi = (upiId) => {
+    if (!upiId || !navigator.clipboard) return;
+    navigator.clipboard.writeText(upiId).then(() => {
+      setCopiedUpi(true);
+      setTimeout(() => setCopiedUpi(false), 2000);
+    }).catch(() => {});
+  };
 
   const handleBuy = async (license) => {
     setBuyLoading(license);
@@ -81,11 +91,17 @@ export default function BoilerplateStore() {
       const res = await fetch("/api/boilerplate/checkout", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ license, gateway: "razorpay" }),
+        body: JSON.stringify({ license, gateway: "upi" }),
       });
       const data = await res.json().catch(() => null);
-      if (res.ok && data && data.success && data.paymentUrl) {
-        window.open(data.paymentUrl, "_blank");
+      if (res.ok && data && data.success) {
+        if (data.upi?.enabled) {
+          setCheckoutModal(data);
+        } else if (data.paymentUrl) {
+          window.open(data.paymentUrl, "_blank");
+        } else {
+          window.open("https://razorpay.me/@garudaosincompany", "_blank");
+        }
       } else {
         // Fallback to static Razorpay page — never show raw error to user
         window.open("https://razorpay.me/@garudaosincompany", "_blank");
@@ -757,6 +773,115 @@ export default function BoilerplateStore() {
           <div style={{ marginTop: "0.5rem", color: palette.subtle }}>GARUDA OS · Sovereign Enterprise Platform</div>
         </footer>
       </main>
+
+      {checkoutModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          style={{
+            position: "fixed",
+            inset: 0,
+            zIndex: 100,
+            background: "rgba(15, 23, 42, 0.72)",
+            backdropFilter: "blur(6px)",
+            display: "grid",
+            placeItems: "center",
+            padding: "1.25rem"
+          }}
+        >
+          <div style={{
+            width: "min(100%, 440px)",
+            background: "#ffffff",
+            borderRadius: 20,
+            padding: "1.75rem",
+            boxShadow: "0 24px 60px rgba(0,0,0,0.28)",
+            border: `1px solid ${palette.border}`
+          }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1rem" }}>
+              <span style={{ fontSize: "0.75rem", fontWeight: 700, letterSpacing: "0.08em", color: palette.accent }}>
+                GARUDA CHECKOUT · {String(checkoutModal.license || "").toUpperCase()}
+              </span>
+              <button
+                type="button"
+                onClick={() => setCheckoutModal(null)}
+                style={{ background: "none", border: "none", fontSize: "1.25rem", cursor: "pointer", color: palette.muted }}
+                aria-label="Close checkout"
+              >
+                ×
+              </button>
+            </div>
+
+            <div style={{ fontSize: "1.9rem", fontWeight: 800, color: palette.text, marginBottom: "0.25rem" }}>
+              ₹{Number(checkoutModal.amountInr || 0).toLocaleString("en-IN")} <span style={{ fontSize: "0.95rem", fontWeight: 600, color: palette.muted }}>/ ${checkoutModal.amountUsd} USD</span>
+            </div>
+            <p style={{ margin: "0 0 1.25rem", fontSize: "0.85rem", color: palette.muted }}>
+              India ke liye direct UPI (zero gateway delay) aur International cards ke liye Razorpay available hai.
+            </p>
+
+            {checkoutModal.upi?.enabled && (
+              <div style={{ padding: "1rem", borderRadius: 14, background: "#f0fdf4", border: "1px solid #bbf7d0", marginBottom: "0.9rem" }}>
+                <div style={{ fontSize: "0.72rem", fontWeight: 700, letterSpacing: "0.08em", color: "#15803d", marginBottom: "0.5rem" }}>
+                  INDIA LOCAL UPI (GPAY / PHONEPE / PAYTM)
+                </div>
+                <a
+                  href={checkoutModal.upi.deepLink}
+                  style={{
+                    display: "block",
+                    textAlign: "center",
+                    padding: "0.8rem 1rem",
+                    borderRadius: 999,
+                    background: "#16a34a",
+                    color: "#ffffff",
+                    fontWeight: 700,
+                    fontSize: "0.92rem",
+                    textDecoration: "none",
+                    marginBottom: "0.65rem"
+                  }}
+                >
+                  Pay ₹{Number(checkoutModal.amountInr || 0).toLocaleString("en-IN")} via UPI App
+                </a>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.5rem", fontSize: "0.82rem", color: "#14532d" }}>
+                  <span>UPI ID: <strong>{checkoutModal.upi.upiId}</strong></span>
+                  <button
+                    type="button"
+                    onClick={() => handleCopyUpi(checkoutModal.upi.upiId)}
+                    style={{
+                      padding: "0.3rem 0.65rem",
+                      borderRadius: 8,
+                      border: "1px solid #86efac",
+                      background: "#ffffff",
+                      color: "#15803d",
+                      fontWeight: 600,
+                      fontSize: "0.75rem",
+                      cursor: "pointer"
+                    }}
+                  >
+                    {copiedUpi ? "Copied" : "Copy UPI"}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => window.open(checkoutModal.gateways?.razorpay || "https://razorpay.me/@garudaosincompany", "_blank", "noopener,noreferrer")}
+              style={{
+                width: "100%",
+                padding: "0.85rem 1rem",
+                borderRadius: 999,
+                border: `1px solid ${palette.border}`,
+                background: "#0f172a",
+                color: "#ffffff",
+                fontWeight: 700,
+                fontSize: "0.9rem",
+                cursor: "pointer"
+              }}
+            >
+              International / Card Payment (Razorpay)
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

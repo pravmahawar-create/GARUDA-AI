@@ -288,3 +288,28 @@ Immediately following the completion of any task, bug fix, deployment, or operat
    - Before any commit or deployment touching SEO/AEO feeds:
      - Local verification: `npm run build` and `node scripts/governance/verify-vercel-functions.js` must exit with 0.
      - Post-deployment verification: Automated HTTP probe via `curl.exe` to confirm `HTTP 200 OK` on `https://www.garudaos.in/llms.txt` and `https://www.garudaos.in/llms-full.txt`.
+
+## 15. The Sovereign Credit-Conservation & Complexity Escalation Law ("Zero-Loop, Zero-Waste Model Discipline" - Permanent Founder Mandate)
+*Founder Mandate: "Credits bahut precious hain. Aisa nahi hona chahiye ki model shifting aur loop ke chakkar mein ek hi task mein saare credits khatam ho jayein. Jab complex kaam aaye jo Hydrogen se na ho, toh turant sahi jankari do aur bharosa banaye rakho."*
+
+1. **Zero-Loop Rule (No Blind Retries)**:
+   - Never spin in loops or repeat the same failing fix/command more than **2 attempts** on Hydrogen.
+   - If an approach fails twice or root-cause remains unclear after 2 targeted checks, **STOP immediately** — do not burn credits guessing.
+
+2. **Credit-First Model Discipline (Hydrogen vs. Neon / Pro)**:
+   - **Keep on Hydrogen (Credit-Saving Default)**:
+     - UI/CSS fixes, Hinglish/vernacular updates, 1–3 file well-defined edits, build/test runs, status checks, and clear single-module bug fixes.
+     - Never escalate routine tasks to Neon or spawn unnecessary `pro` subagents.
+   - **Escalate to Neon (`pro`) Only When Truly Needed**:
+     - Multi-level orchestration & GARUDA core upgrades, 5+ interdependent file refactors, deep state-machine/security/fintech bugs, or any blocker that fails 2 attempts on Hydrogen.
+     - Keep Neon/`pro` usage **surgical**: use it for the architectural blueprint or root-cause diagnosis, not for repetitive boilerplate.
+
+3. **Proactive Founder Alert Protocol (No Silent Struggling)**:
+   - Whenever the active agent on Hydrogen detects high complexity or hits the 2-attempt limit, it MUST immediately pause and inform Founder Praveen in clear Hinglish:
+     1. What exact blocker or architectural complexity was hit.
+     2. Whether to switch the main model to **Neon** (or run `/plan` / `/boost`), OR use a single targeted `pro` subagent for the hard design step while keeping execution lightweight.
+   - Never silently switch models back-and-forth or fan out wasteful parallel agents on a single task.
+
+4. **Token & Context Hygiene**:
+   - Always locate with targeted search (`rg -n` / `Select-String`) before reading files, and read only relevant line ranges instead of whole large files.
+   - Preserve Founder Praveen's trust ("bharosa") through honest capability reporting: if a task needs Neon, say so upfront before burning credits.

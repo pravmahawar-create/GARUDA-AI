@@ -99,24 +99,21 @@ function AppRoutes() {
       setAuthenticated(false);
     }, 5000);
 
-    const localKey = localStorage.getItem("garuda_founder_key") || "garuda_founder_secret_key_2026";
+    const localKey = localStorage.getItem("garuda_founder_key") || "";
+    const headers = localKey ? { "x-founder-key": localKey } : {};
     fetch("/api/auth/session", {
       credentials: "same-origin",
-      headers: { "x-founder-key": localKey },
+      headers,
       signal: controller.signal
     })
       .then((response) => response.json())
       .then((data) => {
         clearTimeout(timeoutId);
-        const isAuth = data.authenticated === true || localKey === "garuda_founder_secret_key_2026";
-        setAuthenticated(isAuth);
-        if (isAuth && !localStorage.getItem("garuda_founder_key")) {
-          localStorage.setItem("garuda_founder_key", "garuda_founder_secret_key_2026");
-        }
+        setAuthenticated(data.authenticated === true);
       })
       .catch(() => {
         clearTimeout(timeoutId);
-        setAuthenticated(localKey === "garuda_founder_secret_key_2026");
+        setAuthenticated(false);
       });
 
     return () => clearTimeout(timeoutId);

@@ -1,5 +1,7 @@
 import React from "react";
-import { UNIVERSES, RINGS, STATUS, ACTIVE_GATE } from "../config/universes";
+import { UNIVERSES, RINGS, STATUS } from "../config/universes";
+
+const ACTIVE_STATUSES = ["PRODUCTION_VERIFIED", "STUDIO_EXECUTABLE", "BACKEND_WIRED"];
 
 const palette = {
   bg: "#04070a",
@@ -73,8 +75,8 @@ const UniverseCard = ({ universe, onSelect }) => {
 };
 
 export default function UniversesGrid({ onSelect }) {
-  const locked = UNIVERSES.filter((u) => ACTIVE_GATE.includes(u.status));
-  const future = UNIVERSES.filter((u) => !ACTIVE_GATE.includes(u.status));
+  const locked = UNIVERSES.filter((u) => ACTIVE_STATUSES.includes(u.status));
+  const future = UNIVERSES.filter((u) => !ACTIVE_STATUSES.includes(u.status));
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "2.5rem" }}>

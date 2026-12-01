@@ -39,8 +39,18 @@ export default function PayLink() {
     return () => clearInterval(poll);
   }, [ref]);
 
+  const [copiedUpi, setCopiedUpi] = useState(false);
+
   const paid = state.payment && ["paid", "captured"].includes(String(state.payment.status || ""));
   const cancelled = state.payment && ["cancelled", "failed", "expired"].includes(String(state.payment.status || ""));
+
+  function copyUpiId(upiId) {
+    if (!upiId || !navigator.clipboard) return;
+    navigator.clipboard.writeText(upiId).then(() => {
+      setCopiedUpi(true);
+      setTimeout(() => setCopiedUpi(false), 2000);
+    }).catch(() => {});
+  }
 
   return (
     <div style={{ minHeight: "100vh", background: "radial-gradient(circle at 50% 0%, rgba(245,215,110,0.08), transparent 45%), #04070a", color: "#e7e9ee", fontFamily: "Inter, ui-sans-serif, system-ui, sans-serif", display: "grid", placeItems: "center", padding: "2rem 1.25rem" }}>
@@ -95,12 +105,33 @@ export default function PayLink() {
               ) : cancelled ? (
                 <div style={{ padding: "1rem 0", color: "#f87171", fontWeight: 700 }}>This payment was cancelled or expired.</div>
               ) : (
-                <button
-                  onClick={() => window.open(state.payment.paymentUrl, "_blank", "noopener,noreferrer")}
-                  style={{ width: "100%", background: "linear-gradient(135deg, #f5d76e 0%, #b8860b 100%)", color: "#05070b", border: "none", padding: "1rem", borderRadius: 999, fontWeight: 800, fontSize: "1.05rem", cursor: "pointer", boxShadow: "0 14px 36px rgba(245,215,110,0.22)" }}
-                >
-                  Pay {formatAmount(state.payment.amount, state.payment.currency)}
-                </button>
+                <div style={{ display: "grid", gap: "0.75rem" }}>
+                  {state.payment.upiDeepLink && (
+                    <div style={{ padding: "0.9rem 1rem", borderRadius: 14, background: "rgba(74, 222, 128, 0.08)", border: "1px solid rgba(74, 222, 128, 0.28)", textAlign: "left" }}>
+                      <div style={{ fontSize: "0.72rem", letterSpacing: "0.1em", fontWeight: 700, color: "#4ade80", marginBottom: "0.45rem" }}>INDIA LOCAL UPI (GPAY / PHONEPE / PAYTM)</div>
+                      <a
+                        href={state.payment.upiDeepLink}
+                        style={{ display: "block", textAlign: "center", width: "100%", background: "#4ade80", color: "#052e16", border: "none", padding: "0.85rem", borderRadius: 999, fontWeight: 800, fontSize: "0.98rem", textDecoration: "none", marginBottom: "0.55rem" }}
+                      >
+                        Pay {formatAmount(state.payment.amount, state.payment.currency)} via UPI App
+                      </a>
+                      {state.payment.upiId && (
+                        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "0.5rem", fontSize: "0.8rem", color: "#cbd5e1" }}>
+                          <span>UPI ID: <strong>{state.payment.upiId}</strong></span>
+                          <button type="button" onClick={() => copyUpiId(state.payment.upiId)} style={{ background: "rgba(255,255,255,0.08)", border: "1px solid rgba(255,255,255,0.16)", color: "#fff", borderRadius: 8, padding: "0.3rem 0.65rem", fontSize: "0.75rem", cursor: "pointer" }}>
+                            {copiedUpi ? "Copied" : "Copy UPI"}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                  <button
+                    onClick={() => window.open(state.payment.paymentUrl, "_blank", "noopener,noreferrer")}
+                    style={{ width: "100%", background: "linear-gradient(135deg, #f5d76e 0%, #b8860b 100%)", color: "#05070b", border: "none", padding: "1rem", borderRadius: 999, fontWeight: 800, fontSize: "1.05rem", cursor: "pointer", boxShadow: "0 14px 36px rgba(245,215,110,0.22)" }}
+                  >
+                    {state.payment.upiDeepLink ? `International / Card (Razorpay) · ${formatAmount(state.payment.amount, state.payment.currency)}` : `Pay ${formatAmount(state.payment.amount, state.payment.currency)}`}
+                  </button>
+                </div>
               )}
 
               <p style={{ margin: "1.6rem 0 0", color: "#5b6472", fontSize: "0.72rem", lineHeight: 1.6 }}>

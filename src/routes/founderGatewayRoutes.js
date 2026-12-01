@@ -6,6 +6,7 @@
 const express = require("express");
 const router = express.Router();
 const founderGatewayService = require("../services/founderGatewayService");
+const founderCommandService = require("../services/founderCommandService");
 
 // CORS helper
 function setCorsHeaders(res) {
@@ -17,7 +18,18 @@ function setCorsHeaders(res) {
 router.use((req, res, next) => {
   setCorsHeaders(res);
   if (req.method === "OPTIONS") return res.status(200).end();
-  next();
+  try {
+    founderCommandService.verifyFounderAuth(req);
+    next();
+  } catch (authErr) {
+    return res.status(authErr.statusCode || 401).json({
+      success: false,
+      error: {
+        code: authErr.code || "UNAUTHORIZED",
+        message: authErr.message || "Founder authentication required"
+      }
+    });
+  }
 });
 
 /**

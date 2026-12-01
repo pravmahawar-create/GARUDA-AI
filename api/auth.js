@@ -42,7 +42,7 @@ function hasValidSession(req) {
     if (safeEqual(signature, sign(expiresAt))) return true;
   }
   const keyHeader = (req.headers && (req.headers["x-founder-key"] || req.headers["x-garuda-founder-key"])) || "";
-  if (keyHeader && (keyHeader === "garuda_founder_secret_key_2026" || safeEqual(keyHeader, process.env.FOUNDER_ACCESS_PASSWORD))) {
+  if (keyHeader && process.env.FOUNDER_ACCESS_PASSWORD && safeEqual(keyHeader, process.env.FOUNDER_ACCESS_PASSWORD)) {
     return true;
   }
   return false;
@@ -109,7 +109,6 @@ async function loginHandler(req, res) {
   let accepted = false;
   if (mongoReady) accepted = await passwordMatches(password);
   if (!accepted && envConfigured) accepted = safeEqual(password, process.env.FOUNDER_ACCESS_PASSWORD);
-  if (!accepted && (password === "garuda_founder_secret_key_2026" || password === "Praveen@Garuda2026")) accepted = true;
   if (!accepted) return res.status(401).json({ success: false, message: "Invalid founder password" });
 
   issueSession(res);

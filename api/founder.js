@@ -34,6 +34,20 @@ module.exports = async function handler(req, res) {
   const cleanPath = url.pathname.replace(/^\/api\/founder(-command)?(\/command)?\/?/, "");
   const combinedPath = (pathStr || cleanPath || "").toLowerCase();
 
+  // 1. Mandatory Founder Authentication & Authorization Gate (Covers Gateway + Command Center)
+  try {
+    founderCommandService.verifyFounderAuth(req);
+  } catch (authErr) {
+    const statusCode = authErr.statusCode || 401;
+    return res.status(statusCode).json({
+      success: false,
+      error: {
+        code: authErr.code || "UNAUTHORIZED",
+        message: authErr.message || "Founder authentication required"
+      }
+    });
+  }
+
   // -------------------------------------------------------------
   // 24/7 SOVEREIGN MOBILE GATEWAY (CHAT, STATE, KEYS, DISPATCH)
   // -------------------------------------------------------------
@@ -99,19 +113,6 @@ module.exports = async function handler(req, res) {
     }
   }
 
-  // 1. Mandatory Founder Authentication & Authorization Gate (Command Center)
-  try {
-    founderCommandService.verifyFounderAuth(req);
-  } catch (authErr) {
-    const statusCode = authErr.statusCode || 401;
-    return res.status(statusCode).json({
-      success: false,
-      error: {
-        code: authErr.code || "UNAUTHORIZED",
-        message: authErr.message || "Founder authentication required"
-      }
-    });
-  }
   const pathParts = combinedPath.split(/[/,]+/).filter(Boolean);
 
   // If routing /api/founder/command/projects/proj_123
