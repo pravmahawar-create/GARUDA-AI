@@ -68,6 +68,53 @@ const CODING_TEMPLATES = [
   }
 ];
 
+const DEFAULT_PREVIEW_HTML = `<!DOCTYPE html>
+<html>
+<head>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-[#FBFBF9] text-stone-800 flex items-center justify-center min-h-screen p-8 font-sans">
+  <div class="text-center max-w-md">
+    <div class="w-16 h-16 rounded-2xl bg-amber-50 border border-amber-200 text-amber-700 flex items-center justify-center text-3xl mx-auto mb-4 shadow-sm">
+      🦅
+    </div>
+    <h3 class="text-lg font-bold text-stone-900 mb-1">PAWAN Live Simulation Studio</h3>
+    <p class="text-xs text-stone-500 leading-relaxed mb-4">
+      Aapka application code generate hone par yahan live running app appear hoga.
+    </p>
+    <div class="inline-flex items-center gap-2 text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-full">
+      <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
+      Awaiting Next Command
+    </div>
+  </div>
+</body>
+</html>`;
+
+function buildPreviewSrcDoc(rawCode) {
+  const code = String(rawCode || "").trim();
+  if (!code) return DEFAULT_PREVIEW_HTML;
+  if (/<!doctype\s+html|<html[\s>]|<body[\s>]/i.test(code)) return code;
+  const lineCount = code.split(/\r?\n/).length;
+  return `<!DOCTYPE html>
+<html>
+<head>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-[#0b0f16] text-stone-100 flex items-center justify-center min-h-screen p-6 font-sans">
+  <div class="w-full max-w-sm rounded-2xl border border-amber-400/25 bg-[#111827] p-6 text-center shadow-xl">
+    <div class="w-12 h-12 rounded-xl bg-amber-500/15 border border-amber-400/30 text-amber-300 flex items-center justify-center text-2xl mx-auto mb-3">⚛️</div>
+    <h3 class="text-base font-bold text-white mb-1">Component / Module Ready</h3>
+    <p class="text-xs text-slate-400 leading-relaxed mb-4">
+      Yeh React/JS module (${lineCount} lines) hai — raw code phone frame mein nahi dikhaya ja raha. Source dekhne ke liye <strong>Code Viewer</strong> tab kholein, ya live UI preview ke liye standalone HTML app generate karein.
+    </p>
+    <div class="inline-flex items-center gap-2 text-xs font-semibold text-emerald-300 bg-emerald-500/10 border border-emerald-400/30 px-3 py-1.5 rounded-full">
+      Verified Source Ready
+    </div>
+  </div>
+</body>
+</html>`;
+}
+
 export default function PawanCodingStudio({ founderSessionActive = false }) {
   const navigate = useNavigate();
   const [instruction, setInstruction] = useState("");
@@ -1983,27 +2030,7 @@ export default function PawanCodingStudio({ founderSessionActive = false }) {
                 }}>
                   <iframe
                     key={previewKey}
-                    srcDoc={result?.code || activeProject?.code || `<!DOCTYPE html>
-<html>
-<head>
-  <script src="https://cdn.tailwindcss.com"></script>
-</head>
-<body class="bg-[#FBFBF9] text-stone-800 flex items-center justify-center min-h-screen p-8 font-sans">
-  <div class="text-center max-w-md">
-    <div class="w-16 h-16 rounded-2xl bg-amber-50 border border-amber-200 text-amber-700 flex items-center justify-center text-3xl mx-auto mb-4 shadow-sm">
-      🦅
-    </div>
-    <h3 class="text-lg font-bold text-stone-900 mb-1">PAWAN Live Simulation Studio</h3>
-    <p class="text-xs text-stone-500 leading-relaxed mb-4">
-      Aapka application code generate hone par yahan live running app appear hoga.
-    </p>
-    <div class="inline-flex items-center gap-2 text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-full">
-      <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
-      Awaiting Next Command
-    </div>
-  </div>
-</body>
-</html>`}
+                    srcDoc={buildPreviewSrcDoc(result?.code || activeProject?.code)}
                     title="Live Simulation Studio"
                     sandbox="allow-scripts allow-modals allow-pointer-lock allow-same-origin"
                     style={{
@@ -2278,7 +2305,7 @@ export default function PawanCodingStudio({ founderSessionActive = false }) {
             {/* Mobile preview screen */}
             <div style={{ flex: 1, background: T.panel, borderRadius: "10px", border: `1px solid ${T.border}`, overflow: "hidden" }}>
               <iframe
-                srcDoc={result?.code || activeProject?.code || "<h3 style='padding:20px;text-align:center;'>Enter prompt in Chat tab to see app here</h3>"}
+                srcDoc={buildPreviewSrcDoc(result?.code || activeProject?.code)}
                 title="Mobile Preview"
                 sandbox="allow-scripts allow-modals allow-pointer-lock allow-same-origin"
                 style={{ width: "100%", height: "100%", minHeight: "450px", border: "none" }}
