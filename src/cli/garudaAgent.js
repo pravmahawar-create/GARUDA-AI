@@ -130,6 +130,16 @@ AVAILABLE TOOLS:
    Format: <action name="code_review">{"filePath": "src/app.js"}</action>
 9. find_files: Fast repository file discovery.
    Format: <action name="find_files">{"query": "keyword"}</action>
+10. web_fetch: Fetch and read any public web/social-media URL or API endpoint.
+   Format: <action name="web_fetch">{"url": "https://example.com"}</action>
+11. read_image: Inspect a screenshot, UI design, or image file via multimodal vision.
+   Format: <action name="read_image">{"filePath": "screenshot.png", "question": "What UI bugs are visible?"}</action>
+12. browser_action: Safe browser automation via BrowserToolAbstraction (open/search/extract/screenshot/inspect_page).
+   Format: <action name="browser_action">{"action": "inspect_page", "url": "https://garudaos.in"}</action>
+13. scaffold_project: Instantly create a multi-file starter project for SaaS MVP, Android APK, iPhone (iOS SwiftUI), MacBook (macOS SwiftUI), or Fullstack.
+   Format: <action name="scaffold_project">{"type": "saas", "name": "MyApp"}</action>
+14. garuda_subsystem: Inspect or invoke GARUDA internal engines (kuber, aegis, revenue_hunter, growth, flywheel).
+   Format: <action name="garuda_subsystem">{"subsystem": "kuber", "action": "status"}</action>
 
 MANDATORY ANTI-FABRICATION PROTOCOL:
 You do NOT know real file contents, directory structures, test outcomes, or system metrics without calling tools.
@@ -483,6 +493,150 @@ class ToolRunner {
       ...results.map(r => `  ${r.isDir ? "📁" : "📄"} ${r.path}`)
     ].join("\n");
   }
+
+  static async webFetch(targetUrl) {
+    if (!targetUrl || !/^https?:\/\//i.test(String(targetUrl).trim())) {
+      return "⚠️ Error: Valid http:// or https:// URL is required.";
+    }
+    try {
+      const res = await fetch(String(targetUrl).trim(), {
+        headers: { "User-Agent": "GARUDA-OS-Agent/1.0" },
+        signal: AbortSignal.timeout(25000)
+      });
+      const contentType = res.headers.get("content-type") || "";
+      const raw = await res.text();
+      const titleMatch = raw.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+      const title = titleMatch ? titleMatch[1].replace(/\s+/g, " ").trim() : "";
+      const text = contentType.includes("application/json")
+        ? raw
+        : raw
+            .replace(/<script[\s\S]*?<\/script>/gi, " ")
+            .replace(/<style[\s\S]*?<\/style>/gi, " ")
+            .replace(/<[^>]+>/g, " ")
+            .replace(/\s+/g, " ")
+            .trim();
+      return `🌐 [GARUDA WebFetch] HTTP ${res.status}${title ? ` | Title: ${title}` : ""}\n${text.slice(0, 6000)}`;
+    } catch (err) {
+      return `❌ WebFetch error: ${err.message}`;
+    }
+  }
+
+  static async readImage(filePath, question = "Analyze this image in detail, including all visible text, UI elements, and any errors.") {
+    if (!filePath) return "⚠️ Usage: read_image requires filePath.";
+    const resolved = path.isAbsolute(filePath) ? filePath : path.resolve(ROOT_DIR, filePath);
+    if (!fs.existsSync(resolved)) return `❌ Error: Image file not found: ${filePath}`;
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey) return "❌ Error: GEMINI_API_KEY is required for image vision.";
+
+    try {
+      const ext = path.extname(resolved).toLowerCase();
+      const mimeMap = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif" };
+      const mimeType = mimeMap[ext] || "image/png";
+      const base64Data = fs.readFileSync(resolved).toString("base64");
+
+      const visionModels = ["gemini-2.5-flash", "gemini-3.5-flash-lite", "gemini-flash-latest"];
+      let lastErr = "Vision failed";
+      for (const vm of visionModels) {
+        const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${vm}:generateContent?key=${apiKey}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            contents: [{
+              role: "user",
+              parts: [
+                { text: question },
+                { inline_data: { mime_type: mimeType, data: base64Data } }
+              ]
+            }],
+            generationConfig: { temperature: 0.2, maxOutputTokens: 2048 }
+          }),
+          signal: AbortSignal.timeout(25000)
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok) {
+          const answer = data?.candidates?.[0]?.content?.parts?.map(p => p.text || "").join("").trim();
+          if (answer) return `👁️ [GARUDA Vision (${vm}): ${path.basename(resolved)}]\n${answer}`;
+        }
+        lastErr = `HTTP ${res.status}: ${data?.error?.message || res.statusText}`;
+      }
+      return `❌ Vision error: ${lastErr}`;
+    } catch (err) {
+      return `❌ Vision error: ${err.message}`;
+    }
+  }
+
+  static async browserAction(action, params = {}) {
+    try {
+      const { BrowserToolAbstraction, BrowserSafetyPolicy } = require("./browserAgent");
+      const risk = BrowserSafetyPolicy.classifyAction(action, params);
+      if (risk === "BLOCKED") return `🚫 Blocked unsafe browser action '${action}'.`;
+      if (risk === "CONFIRM_REQUIRED" && !params.founderApproved) {
+        return `🔒 Action '${action}' requires explicit Founder confirmation.`;
+      }
+      if (action === "inspect_page" || (params.headless === true && params.url)) {
+        const puppeteer = require(path.join(ROOT_DIR, "node_modules", "puppeteer"));
+        const browserInstance = await puppeteer.launch({ headless: "new", args: ["--no-sandbox", "--disable-setuid-sandbox"] });
+        const consoleErrors = [];
+        try {
+          const page = await browserInstance.newPage();
+          page.on("pageerror", (err) => consoleErrors.push(err.message));
+          page.on("console", (msg) => { if (msg.type() === "error") consoleErrors.push(msg.text()); });
+          await page.goto(params.url, { waitUntil: "domcontentloaded", timeout: 20000 });
+          const title = await page.title();
+          const text = await page.evaluate(() => (document.body?.innerText || "").replace(/\s+/g, " ").trim().slice(0, 3500));
+          return JSON.stringify({ success: true, url: page.url(), title, consoleErrors: consoleErrors.slice(0, 10), textPreview: text });
+        } finally {
+          await browserInstance.close().catch(() => {});
+        }
+      }
+      const browser = new BrowserToolAbstraction();
+      if (action === "open" && params.url) return JSON.stringify(await browser.open(params.url));
+      if (action === "search" && params.query) return JSON.stringify(await browser.search(params.query));
+      if (action === "extract") return JSON.stringify(await browser.extract(params.selector || "body"));
+      if (action === "screenshot") return JSON.stringify(await browser.screenshot(params.filePath || null));
+      return `⚠️ Unsupported browser action '${action}'. Supported: open, search, extract, screenshot, inspect_page.`;
+    } catch (err) {
+      return `❌ Browser error: ${err.message}`;
+    }
+  }
+
+  static scaffoldProject({ type = "saas", name = "garuda-mvp", targetDir = null } = {}) {
+    try {
+      const { scaffoldProject } = require("./multiPlatformScaffolder");
+      const res = scaffoldProject({ type, name, baseDir: ROOT_DIR, targetDir });
+      return JSON.stringify(res, null, 2);
+    } catch (err) {
+      return `❌ Scaffold error: ${err.message}`;
+    }
+  }
+
+  static async garudaSubsystem(subsystem = "kuber", action = "status") {
+    const sub = String(subsystem || "").toLowerCase().trim();
+    try {
+      if (sub === "kuber") {
+        const kuber = require(path.join(ROOT_DIR, "src", "kuber"));
+        const ledger = kuber.kuberLedger || require(path.join(ROOT_DIR, "src", "kuber", "kuberLedger"));
+        const summary = typeof ledger.getSummary === "function" ? await ledger.getSummary() : { modules: Object.keys(kuber) };
+        return JSON.stringify({ subsystem: "kuber", action, status: "active", summary });
+      }
+      if (sub === "aegis") {
+        const aegisPath = path.join(ROOT_DIR, "src", "routes", "aegisRoutes.js");
+        return JSON.stringify({ subsystem: "aegis", action, mounted: fs.existsSync(aegisPath), route: "/api/aegis" });
+      }
+      if (sub === "revenue_hunter" || sub === "revenue") {
+        const rhPath = path.join(ROOT_DIR, "src", "routes", "revenueHunterRoutes.js");
+        return JSON.stringify({ subsystem: "revenue_hunter", action, mounted: fs.existsSync(rhPath), route: "/api/revenue-hunter" });
+      }
+      if (sub === "growth" || sub === "flywheel") {
+        const statePath = path.join(ROOT_DIR, "data", "radar", "autonomous-flywheel-state.json");
+        const state = fs.existsSync(statePath) ? JSON.parse(fs.readFileSync(statePath, "utf8")) : {};
+        return JSON.stringify({ subsystem: "growth_flywheel", action, status: "active", state });
+      }
+      return `⚠️ Unknown subsystem '${subsystem}'. Supported: kuber, aegis, revenue_hunter, growth.`;
+    } catch (err) {
+      return `❌ Subsystem '${sub}' error: ${err.message}`;
+    }
+  }
 }
 
 // Sanitization of model output to prevent raw token / tag leaks
@@ -581,6 +735,14 @@ function dispatchCommand(input) {
     return { type: "orchestra", objective };
   }
 
+  // 11. Multi-Platform Scaffolder: scaffold <saas|android|ios|macos|fullstack> <name>
+  if (lower.startsWith("scaffold ") || lower.startsWith("/scaffold ")) {
+    const parts = trimmed.replace(/^\/?scaffold\s+/i, "").trim().split(/\s+/);
+    const type = parts[0] || "saas";
+    const name = parts.slice(1).join(" ") || `garuda-${type}-app`;
+    return { type: "print", output: ToolRunner.scaffoldProject({ type, name }) };
+  }
+
   return null;
 }
 
@@ -614,20 +776,38 @@ function localSovereignEngine(userMessage, conversationHistory) {
   return `Praveen ji, main GARUDA hoon—aapka sovereign autonomous AI companion.\nAbhi external cloud LLM connection unreachable hai, lekin hamara Local Decision Engine active hai aur workspace par poora control hai.\n\nAap direct commands jaise \`status\`, \`doctor\`, \`review <file>\`, \`find <query>\` ya local tests execute kar sakte hain. Bataiye, kya inspect karna hai?`;
 }
 
+function compactConversationForLLM(conversation, keepRecent = 6) {
+  if (!Array.isArray(conversation) || conversation.length <= keepRecent) return conversation;
+  const cutoff = conversation.length - keepRecent;
+  return conversation.map((msg, idx) => {
+    if (idx >= cutoff) return msg;
+    const raw = String(msg.content || "");
+    if (raw.length <= 360) return msg;
+    const tagMatch = raw.match(/<observation[^>]*>/i);
+    const prefix = tagMatch ? `${tagMatch[0]} [compacted] ` : "";
+    return {
+      role: msg.role,
+      content: `${prefix}${raw.slice(0, 280).replace(/\s+/g, " ")}...[compacted]`
+    };
+  });
+}
+
 // Multi-Tier Resilient LLM Caller (Wired to Upgraded core/ ModelRouter)
 async function callAgentLLM(conversation) {
   try {
     const router = getCoreRouter();
-    const transcript = conversation
+    const compacted = compactConversationForLLM(conversation, 6);
+    const transcript = compacted
       .map((m) => `${m.role === "assistant" ? "ASSISTANT" : "USER"}: ${m.content}`)
       .join("\n\n");
+    const isComplex = transcript.length > 3500 || /architect|fullstack|multi-file|refactor|orchestra|deep audit/i.test(transcript);
     const result = await router.routeAndExecute({
-      taskType: "CODE_GENERATION",
+      taskType: isComplex ? "ARCHITECTURAL_REASONING" : "CODE_GENERATION",
       prompt: transcript,
       context: {
         systemPrompt: SYSTEM_PROMPT,
         temperature: 0.2,
-        maxOutputTokens: 2500
+        maxOutputTokens: isComplex ? 4096 : 2500
       }
     });
     if (result && !result.isMockFallback && result.content && result.content.trim().length > 0) {
@@ -648,11 +828,46 @@ async function runCoreOrchestra(objective) {
   return report;
 }
 
-// Agentic Execution Loop
+async function executeSingleTool(toolName, toolParams, options = {}) {
+  switch (toolName) {
+    case "run_command":
+      return ToolRunner.runCommand(toolParams.cmd || toolParams.command || toolParams.raw, options);
+    case "view_file":
+      return ToolRunner.viewFile(toolParams.filePath || toolParams.file, toolParams.startLine, toolParams.endLine);
+    case "write_file":
+      return ToolRunner.writeFile(toolParams.filePath || toolParams.file, toolParams.content);
+    case "edit_file":
+      return ToolRunner.editFile(toolParams.filePath || toolParams.file, toolParams.targetContent, toolParams.replacementContent);
+    case "list_dir":
+      return ToolRunner.listDir(toolParams.dirPath || toolParams.path || toolParams.dir || "");
+    case "system_status":
+      return ToolRunner.systemStatus();
+    case "system_doctor":
+      return ToolRunner.systemDoctor();
+    case "code_review":
+      return ToolRunner.codeReview(toolParams.filePath || toolParams.file);
+    case "find_files":
+      return ToolRunner.findFiles(toolParams.query || toolParams.keyword || "");
+    case "web_fetch":
+      return ToolRunner.webFetch(toolParams.url || toolParams.raw);
+    case "read_image":
+      return ToolRunner.readImage(toolParams.filePath || toolParams.file || toolParams.path, toolParams.question);
+    case "browser_action":
+      return ToolRunner.browserAction(toolParams.action, toolParams);
+    case "scaffold_project":
+      return ToolRunner.scaffoldProject(toolParams);
+    case "garuda_subsystem":
+      return ToolRunner.garudaSubsystem(toolParams.subsystem, toolParams.action);
+    default:
+      return `Error: Unknown tool '${toolName}'.`;
+  }
+}
+
+// Agentic Execution Loop (48-step deep execution + multi-action per turn)
 async function runAgentTurn(userMessage, conversationHistory, onLog = console.log, options = {}) {
   const log = typeof onLog === "function" ? onLog : () => {};
   conversationHistory.push({ role: "user", content: userMessage });
-  let maxSteps = 8;
+  const maxSteps = options.maxSteps || 48;
   let step = 0;
 
   while (step < maxSteps) {
@@ -666,70 +881,36 @@ async function runAgentTurn(userMessage, conversationHistory, onLog = console.lo
       return localResult;
     }
 
-    // Check for tool action
-    const actionMatch = responseText.match(/<action\s+name=["']([^"']+)["']>([\s\S]*?)<\/action>/i);
     const thoughtMatch = responseText.match(/<thought>([\s\S]*?)<\/thought>/i);
-
     if (thoughtMatch) {
       log(`${C.dim}💭 [GARUDA Reason] ${thoughtMatch[1].trim()}${C.reset}`);
     }
 
-    if (!actionMatch) {
-      // Final response (no tools invoked)
+    const actions = toolParser.parseActions(responseText, 5);
+    if (!actions || actions.length === 0) {
       const cleanResponse = sanitizeResponse(responseText);
       conversationHistory.push({ role: "assistant", content: cleanResponse });
       return cleanResponse;
     }
 
-    const toolName = actionMatch[1].trim();
-    const toolParamsRaw = actionMatch[2].trim();
-    const toolParams = parseToolParams(toolParamsRaw);
-
-    log(`${C.gold}⚡ [GARUDA Tool] ${toolName}${C.reset}(${C.cyan}${JSON.stringify(toolParams)}${C.reset})`);
-
-    let toolResult = "";
-    switch (toolName) {
-      case "run_command":
-        toolResult = ToolRunner.runCommand(toolParams.cmd || toolParams.command || toolParams.raw, options);
-        break;
-      case "view_file":
-        toolResult = ToolRunner.viewFile(toolParams.filePath || toolParams.file, toolParams.startLine, toolParams.endLine);
-        break;
-      case "write_file":
-        toolResult = ToolRunner.writeFile(toolParams.filePath || toolParams.file, toolParams.content);
-        break;
-      case "edit_file":
-        toolResult = ToolRunner.editFile(toolParams.filePath || toolParams.file, toolParams.targetContent, toolParams.replacementContent);
-        break;
-      case "list_dir":
-        toolResult = ToolRunner.listDir(toolParams.dirPath || toolParams.path || toolParams.dir || "");
-        break;
-      case "system_status":
-        toolResult = ToolRunner.systemStatus();
-        break;
-      case "system_doctor":
-        toolResult = ToolRunner.systemDoctor();
-        break;
-      case "code_review":
-        toolResult = ToolRunner.codeReview(toolParams.filePath || toolParams.file);
-        break;
-      case "find_files":
-        toolResult = ToolRunner.findFiles(toolParams.query || toolParams.keyword || "");
-        break;
-      default:
-        toolResult = `Error: Unknown tool '${toolName}'.`;
-        break;
+    const observations = [];
+    for (const act of actions) {
+      const toolName = act.name;
+      const toolParams = act.isMalformed ? parseToolParams(act.raw) : act.params;
+      log(`${C.gold}⚡ [GARUDA Tool] ${toolName}${C.reset}(${C.cyan}${JSON.stringify(toolParams)}${C.reset})`);
+      const toolResult = await executeSingleTool(toolName, toolParams, options);
+      observations.push(`<observation tool="${toolName}">\n${toolResult}\n</observation>`);
     }
 
-    // Append tool interaction to context
+    // Append multi-tool interaction to context
     conversationHistory.push({ role: "assistant", content: responseText });
     conversationHistory.push({
       role: "user",
-      content: `<observation tool="${toolName}">\n${toolResult}\n</observation>\nBased on this tool result, continue the task or give final answer in natural Roman Hindi (Hinglish).`
+      content: `${observations.join("\n")}\nBased on these tool results (step ${step}/${maxSteps}), continue the task or give final answer in natural Roman Hindi (Hinglish).`
     });
   }
 
-  return "Maximum agent execution steps reached. Please verify results.";
+  return "Maximum agent execution steps (48) reached. Please verify results.";
 }
 
 // Banner Display

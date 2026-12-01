@@ -79,8 +79,8 @@ const MODEL_TIERS = {
 
 const MODEL_FALLBACK_TIERS = {
   gemini: {
-    ARCHITECTURAL_REASONING: ["gemini-2.5-flash", "gemini-3.5-flash-lite"],
-    CODE_GENERATION: ["gemini-2.5-flash", "gemini-3.5-flash-lite"],
+    ARCHITECTURAL_REASONING: ["gemini-2.5-flash"],
+    CODE_GENERATION: ["gemini-2.5-flash"],
     FAST_HEURISTICS: ["gemini-3.5-flash-lite", "gemini-2.5-flash"],
     ROUTINE_ROUTING: ["gemini-3.5-flash-lite", "gemini-2.5-flash"]
   },
@@ -484,7 +484,10 @@ class ModelRouter {
             const errMsg = data?.errors?.[0]?.message || rawBody.slice(0, 200) || res.statusText;
             throw new Error(`CLOUDFLARE_HTTP_${res.status}: ${errMsg}`);
           }
-          const content = data?.result?.response?.trim();
+          const rawResp = data?.result?.response;
+          const content = typeof rawResp === "string"
+            ? rawResp.trim()
+            : (rawResp && typeof rawResp === "object" ? JSON.stringify(rawResp) : "");
           if (!content) throw new Error("CLOUDFLARE_EMPTY_RESPONSE");
           const tokensUsed = data?.result?.usage?.total_tokens || Math.ceil((prompt.length + content.length) / 4);
           return {
