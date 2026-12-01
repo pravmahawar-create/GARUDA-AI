@@ -67,20 +67,27 @@ function getLocalIp() {
 async function handleExecuteRequest(req, res) {
   try {
     if (!requireFounderExecutionAccess(req, res)) return;
-    const { instruction, targetFile, searchQuery, code, currentCode, summary, attachment, sessionId } = req.body || {};
+    const { instruction, targetFile, searchQuery, code, currentCode, summary, attachment, sessionId, mode } = req.body || {};
     if (!instruction) return res.status(400).json({ success: false, error: "instruction is required" });
 
     const requestId = req.garudaContext?.requestId || req.headers["x-request-id"] || `REQ-${Date.now()}`;
-    const result = await engine.executeTask(instruction, {
-      requestId,
-      sessionId: sessionId || req.headers["x-session-id"] || null,
-      targetFile,
-      searchQuery,
-      code,
-      currentCode,
-      summary,
-      attachment
-    });
+    const result = mode === "mission"
+      ? await engine.executeMission({
+          missionId: requestId,
+          objective: instruction,
+          targetFile,
+          attachment
+        })
+      : await engine.executeTask(instruction, {
+          requestId,
+          sessionId: sessionId || req.headers["x-session-id"] || null,
+          targetFile,
+          searchQuery,
+          code,
+          currentCode,
+          summary,
+          attachment
+        });
 
     try {
       const pawanHistoryService = require("../services/pawanHistoryService");
@@ -113,6 +120,10 @@ async function handleExecuteRequest(req, res) {
 
 router.post("/execute", handleExecuteRequest);
 router.post("/pawan/execute", handleExecuteRequest);
+router.post("/mission", (req, res) => {
+  req.body = { ...(req.body || {}), mode: "mission" };
+  return handleExecuteRequest(req, res);
+});
 
 /**
  * POST /api/pawan/consult

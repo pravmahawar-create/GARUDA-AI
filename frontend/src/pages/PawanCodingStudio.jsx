@@ -93,21 +93,85 @@ const DEFAULT_PREVIEW_HTML = `<!DOCTYPE html>
 function buildPreviewSrcDoc(rawCode) {
   const code = String(rawCode || "").trim();
   if (!code) return DEFAULT_PREVIEW_HTML;
-  if (/<!doctype\s+html|<html[\s>]|<body[\s>]/i.test(code)) return code;
+  const errorReporterScript = `<script>
+    window.addEventListener("error", function(e) {
+      try { window.parent.postMessage({ type: "PAWAN_PREVIEW_ERROR", message: e.message || "Runtime error" }, "*"); } catch (_) {}
+    });
+    window.addEventListener("unhandledrejection", function(e) {
+      try { window.parent.postMessage({ type: "PAWAN_PREVIEW_ERROR", message: (e.reason && e.reason.message) || String(e.reason || "Unhandled promise rejection") }, "*"); } catch (_) {}
+    });
+  </script>`;
+  if (/<!doctype\s+html|<html[\s>]|<body[\s>]/i.test(code)) {
+    return code.includes("</head>")
+      ? code.replace("</head>", `${errorReporterScript}</head>`)
+      : `${errorReporterScript}${code}`;
+  }
+
+  // Detect React/JSX component and render it LIVE via React 18 + Babel Standalone + Tailwind
+  const looksLikeReact = /import\s+React|export\s+default\s+|return\s*\(\s*</i.test(code);
+  if (looksLikeReact) {
+    let transformed = code
+      .replace(/^\s*import\s+[\s\S]*?from\s+['"][^'"]+['"];?\s*$/gm, "")
+      .replace(/^\s*import\s+['"][^'"]+['"];?\s*$/gm, "");
+
+    let componentExpr = null;
+    const namedFnMatch = transformed.match(/export\s+default\s+function\s+([A-Za-z0-9_]+)/);
+    const exportIdentMatch = transformed.match(/export\s+default\s+([A-Za-z0-9_]+)\s*;?/);
+    if (namedFnMatch) {
+      componentExpr = namedFnMatch[1];
+      transformed = transformed.replace(/export\s+default\s+function\s+/, "function ");
+    } else if (exportIdentMatch) {
+      componentExpr = exportIdentMatch[1];
+      transformed = transformed.replace(/export\s+default\s+[A-Za-z0-9_]+\s*;?/, "");
+    } else if (/export\s+default\s+/.test(transformed)) {
+      transformed = transformed.replace(/export\s+default\s+/, "const __GarudaPreviewApp = ");
+      componentExpr = "__GarudaPreviewApp";
+    }
+
+    if (componentExpr) {
+      const safeCode = transformed.replace(/<\/script>/gi, "<\\/script>");
+      return `<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+</head>
+<body class="bg-slate-50 text-slate-900 min-h-screen">
+  <div id="root"></div>
+  <script type="text/babel">
+    const { useState, useEffect, useMemo, useRef, useCallback, Fragment } = React;
+    ${safeCode}
+    try {
+      const rootEl = document.getElementById("root");
+      ReactDOM.createRoot(rootEl).render(<${componentExpr} />);
+    } catch (err) {
+      try { window.parent.postMessage({ type: "PAWAN_PREVIEW_ERROR", message: err.message || "React render error" }, "*"); } catch (_) {}
+      document.getElementById("root").innerHTML = '<div style="padding:24px;font-family:sans-serif;color:#b91c1c;">Preview render error: ' + err.message + '</div>';
+    }
+  </script>
+</body>
+</html>`;
+    }
+  }
+
   const lineCount = code.split(/\r?\n/).length;
   return `<!DOCTYPE html>
 <html>
 <head>
   <script src="https://cdn.tailwindcss.com"></script>
 </head>
-<body class="bg-[#0b0f16] text-stone-100 flex items-center justify-center min-h-screen p-6 font-sans">
-  <div class="w-full max-w-sm rounded-2xl border border-amber-400/25 bg-[#111827] p-6 text-center shadow-xl">
-    <div class="w-12 h-12 rounded-xl bg-amber-500/15 border border-amber-400/30 text-amber-300 flex items-center justify-center text-2xl mx-auto mb-3">⚛️</div>
-    <h3 class="text-base font-bold text-white mb-1">Component / Module Ready</h3>
-    <p class="text-xs text-slate-400 leading-relaxed mb-4">
-      Yeh React/JS module (${lineCount} lines) hai — raw code phone frame mein nahi dikhaya ja raha. Source dekhne ke liye <strong>Code Viewer</strong> tab kholein, ya live UI preview ke liye standalone HTML app generate karein.
+<body class="bg-[#fafaf8] text-slate-900 flex items-center justify-center min-h-screen p-6 font-sans">
+  <div class="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-6 text-center shadow-sm">
+    <div class="w-12 h-12 rounded-xl bg-indigo-50 border border-indigo-100 text-indigo-600 flex items-center justify-center text-2xl mx-auto mb-3">📄</div>
+    <h3 class="text-base font-bold text-slate-900 mb-1">Module Ready (${lineCount} lines)</h3>
+    <p class="text-xs text-slate-500 leading-relaxed mb-4">
+      Source code dekhne ke liye <strong>Code Viewer</strong> tab kholein.
     </p>
-    <div class="inline-flex items-center gap-2 text-xs font-semibold text-emerald-300 bg-emerald-500/10 border border-emerald-400/30 px-3 py-1.5 rounded-full">
+    <div class="inline-flex items-center gap-2 text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-full">
       Verified Source Ready
     </div>
   </div>
@@ -122,6 +186,7 @@ export default function PawanCodingStudio({ founderSessionActive = false }) {
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState(null);
   const [error, setError] = useState(null);
+  const [previewError, setPreviewError] = useState("");
   const [history, setHistory] = useState([]);
   const [statusInfo, setStatusInfo] = useState(null);
   const [isFounder, setIsFounder] = useState(founderSessionActive === true);
@@ -282,6 +347,20 @@ export default function PawanCodingStudio({ founderSessionActive = false }) {
   useEffect(() => {
     chatBottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, isConsulting]);
+
+  useEffect(() => {
+    const onMessage = (event) => {
+      if (event?.data?.type === "PAWAN_PREVIEW_ERROR" && event.data.message) {
+        setPreviewError(String(event.data.message).slice(0, 240));
+      }
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, []);
+
+  useEffect(() => {
+    setPreviewError("");
+  }, [result?.code, previewKey]);
 
   const checkAuthSession = async () => {
     try {
@@ -806,7 +885,8 @@ export default function PawanCodingStudio({ founderSessionActive = false }) {
         body: JSON.stringify({
           instruction: instrToUse,
           targetFile: fileToUse,
-          currentCode: activeProject?.code
+          currentCode: activeProject?.code,
+          mode: studioMode === "mission" ? "mission" : undefined
         })
       });
 
@@ -1358,9 +1438,25 @@ export default function PawanCodingStudio({ founderSessionActive = false }) {
                 >
                   ⚡ Direct Execute
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setStudioMode("mission")}
+                  style={{
+                    padding: "4px 10px",
+                    borderRadius: "6px",
+                    border: studioMode === "mission" ? `1px solid #6366f1` : `1px solid ${T.border}`,
+                    background: studioMode === "mission" ? T.panel : "transparent",
+                    color: studioMode === "mission" ? "#4f46e5" : T.textSubtle,
+                    fontWeight: "700",
+                    fontSize: "0.75rem",
+                    cursor: "pointer"
+                  }}
+                >
+                  🏗️ Fullstack
+                </button>
               </div>
               <span style={{ fontSize: "0.7rem", color: T.textSubtle }}>
-                {studioMode === "discuss" ? "Structured Roadmap" : "Instant Code Synthesis"}
+                {studioMode === "discuss" ? "Structured Roadmap" : studioMode === "mission" ? "Multi-File Project" : "Instant Code Synthesis"}
               </span>
             </div>
 
@@ -2014,6 +2110,42 @@ export default function PawanCodingStudio({ founderSessionActive = false }) {
                     🔄 Reload Preview
                   </button>
                 </div>
+
+                {previewError && (
+                  <div style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: "0.75rem",
+                    padding: "0.55rem 0.75rem",
+                    marginBottom: "8px",
+                    borderRadius: "8px",
+                    background: T.dangerBg,
+                    border: `1px solid ${T.dangerBorder}`,
+                    color: T.danger,
+                    fontSize: "0.76rem"
+                  }}>
+                    <span><strong>Runtime Error Caught:</strong> {previewError}</span>
+                    <button
+                      type="button"
+                      onClick={() => handleExecuteFromPlan(`Fix this browser runtime error in the generated code: ${previewError}`, result?.file || activeProject?.file)}
+                      disabled={loading}
+                      style={{
+                        padding: "4px 10px",
+                        borderRadius: "6px",
+                        border: "none",
+                        background: T.danger,
+                        color: "#fff",
+                        fontWeight: "700",
+                        fontSize: "0.72rem",
+                        cursor: "pointer",
+                        whiteSpace: "nowrap"
+                      }}
+                    >
+                      ⚡ Auto-Fix Error
+                    </button>
+                  </div>
+                )}
 
                 {/* The Iframe Sandbox Container */}
                 <div style={{

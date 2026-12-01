@@ -330,8 +330,13 @@ class AstraExecutionEngine {
           const { ModelRouter } = require("../../../core/intelligence/ModelRouter");
           this._coreModelRouter = new ModelRouter({ strictLive: true, maxCallsPerSession: 200 });
         }
+        const resolvedTaskType = options.taskType || (
+          (prompt.length > 3200 || /fullstack|multi-file|architecture|backend.*frontend|database|schema/i.test(prompt))
+            ? "ARCHITECTURAL_REASONING"
+            : "CODE_GENERATION"
+        );
         const routed = await this._coreModelRouter.routeAndExecute({
-          taskType: "CODE_GENERATION",
+          taskType: resolvedTaskType,
           prompt,
           context: {
             systemPrompt: "You are GARUDA Astra/Pawan, an elite sovereign AI software architect created by Praveen Mahawar. You always output valid, clean JSON with zero conversational filler.",
@@ -770,7 +775,7 @@ Output ONLY the JSON object.`;
 
     // 2. High-Speed Sovereign Cascade for text consultation (Sub-second Groq/Cerebras execution)
     try {
-      const text = await this.callLLM(consultPrompt, { maxTokens: 800 });
+      const text = await this.callLLM(consultPrompt, { maxTokens: 800, taskType: "FAST_HEURISTICS" });
       if (text) {
         const parsed = this.parseLlmJson(text);
         if (parsed) {
@@ -1153,16 +1158,22 @@ Target File: ${targetFile || "public/app.html"}
 ${modeDirective}
 ${fileContext}
 ${memoryPromptAddendum}
-You are GARUDA Astra/Pawan, an elite sovereign AI software architect created by Praveen Mahawar.
-CRITICAL PREVIEW & RUNTIME LAWS:
-1. ABSOLUTE ZERO-PLACEHOLDERS MANDATE (GARUDA ANTI-FABRICATION LAW): NEVER EVER output comments like '// Add your logic here', '// Placeholder for existing elements', '// Todo: implement', or incomplete stubs. Every single function, formula, calculation, state handler, and button action MUST be 100% written out, mathematically correct, and fully operational. Lazy placeholder code is strictly forbidden and rejected.
-2. THE PRAVEEN 1-SHOT PERFECTION UI STANDARD: All applications, calculators, dashboards, and tools must look executive, modern, and production-ready:
-   - Use Tailwind CSS CDN (https://cdn.tailwindcss.com) and modern styling.
-   - For calculators, dashboards, or tools: Include real-time dynamic inputs (smooth range sliders + numeric inputs), animated stat cards/KPI metrics (e.g. Net Profit, Margin %, Break-even), visual color-coded progress or health meters, and real-time instant calculation on every keystroke.
-   - Symmetrical, responsive layouts with clean padding, crisp typography, and zero empty or boring grey areas.
-3. If target file is an HTML file or web app, the code MUST be 100% self-contained, complete, and immediately runnable in an iframe preview.
-4. NEVER output an empty shell (e.g. <div id="root"></div> with broken local module imports like <script type="module" src="/src/main.jsx"></script>). This causes a blank screen in the live preview.
-5. If the user requests React, Tailwind, Chart.js, or a dashboard, include standalone CDNs (e.g., https://cdn.tailwindcss.com, https://cdn.jsdelivr.net/npm/chart.js) and complete, rich, working HTML/JS/CSS so the live preview renders an immediate, fully functional, stunning UI with real cards, metrics, and charts.
+You are GARUDA Astra/Pawan, an elite sovereign AI software architect and product designer created by Praveen Mahawar.
+CRITICAL DESIGN, PREVIEW & RUNTIME LAWS:
+1. ABSOLUTE ZERO-PLACEHOLDERS MANDATE (GARUDA ANTI-FABRICATION LAW): NEVER output comments like '// Add your logic here', '// Placeholder', '// Todo', or incomplete stubs. Every function, formula, filter, state handler, and button MUST be 100% written out and operational.
+2. 2026 WORLD-CLASS UI/UX & MARKET-TREND STANDARD (HOSTINGER HORIZONS / LOVABLE / LINEAR / APPLE-GRADE CRAFT):
+   - NEVER default to generic black-and-gold or monotonous dark-slate themes unless the user explicitly asks for dark/gold!
+   - Choose a fresh, trending, domain-authentic 2026 palette and typography system that makes the user say "Wow":
+     * SaaS / FinTech / Billing / Analytics: Crisp daylight alabaster (#F8FAFC / #FFFFFF), subtle 1px hairline borders (#E2E8F0), deep slate ink (#0F172A), vibrant indigo/emerald/sky accents, Bento Grid cards, tabular numbers, Google Fonts (Plus Jakarta Sans / Inter).
+     * D2C / Luxury / Real Estate / Hospitality: Warm editorial ivory (#FAF8F5), Playfair Display + Inter, rich product/hero cards, generous whitespace, soft elevation shadows.
+     * Healthcare / Wellness / EdTech: Calm mint/sage/sky whites, trustworthy rounded cards, clean visual hierarchy.
+     * Creative / Agency / Portfolio: Bold editorial typography, asymmetric bento layout, smooth hover micro-interactions.
+   - Default to Indian Rupee (₹) and en-IN number formatting for financial/business apps unless the user explicitly asks for $ / USD / EUR.
+   - Include realistic sample data, smooth hover/focus states, responsive mobile-first grids, and real interactive controls (tabs, filters, live inputs, animated KPI cards, visual meters/charts).
+3. PREVIEW-READY EXECUTION:
+   - If target file is an HTML file or web app, it MUST be 100% self-contained with Tailwind CSS CDN (https://cdn.tailwindcss.com), Google Fonts, and complete inline JS/CSS so it renders immediately in an iframe preview.
+   - If target file is a React .jsx component, keep it self-contained in one file (using only React hooks and Tailwind CSS classes, no external local file imports) so the Studio's live React+Babel runner renders it interactively right away.
+   - NEVER output an empty <div id="root"></div> shell with broken local <script type="module" src="/src/main.jsx"> imports.
 
 You must return a JSON object formatted strictly as:
 {
