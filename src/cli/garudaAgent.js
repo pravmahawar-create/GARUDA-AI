@@ -15,6 +15,13 @@ const os = require("os");
 const crypto = require("crypto");
 const { execSync } = require("child_process");
 
+// CLI Sub-modules
+const security = require("./security");
+const toolParser = require("./toolParser");
+const contextManager = require("./contextManager");
+const diffEngine = require("./diffEngine");
+const sessionManager = require("./sessionManager");
+
 // Set Process & Terminal Window Title to GARUDA
 try {
   process.title = "GARUDA";
@@ -50,6 +57,25 @@ const C = {
 // Available LLM Keys
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY;
 const GROQ_API_KEY = process.env.GROQ_API_KEY;
+
+let _coreRouter = null;
+let _coreEngine = null;
+
+function getCoreRouter() {
+  if (!_coreRouter) {
+    const { ModelRouter } = require(path.join(ROOT_DIR, "core", "intelligence", "ModelRouter"));
+    _coreRouter = new ModelRouter({ maxCallsPerSession: 100 });
+  }
+  return _coreRouter;
+}
+
+function getCoreEngine() {
+  if (!_coreEngine) {
+    const { GarudaMasterEngine } = require(path.join(ROOT_DIR, "core"));
+    _coreEngine = new GarudaMasterEngine({ router: getCoreRouter() });
+  }
+  return _coreEngine;
+}
 
 // System Prompt for GARUDA Sovereign Agent
 const SYSTEM_PROMPT = `You are GARUDA, the sovereign autonomous AI Operating System engineered by Founder & Chief AI Architect Praveen Mahawar.
@@ -115,7 +141,7 @@ NEVER fabricate or hallucinate metrics, file lines, or JSON. Always call the rea
 
 // Tool Implementations
 class ToolRunner {
-  static runCommand(cmd) {
+  static runCommand(cmd, options = {}) {
     if (!cmd || !cmd.trim()) return "Error: No command provided.";
     
     const cleanCmd = cmd.trim();
@@ -127,6 +153,20 @@ class ToolRunner {
         return `⚠️ Tool execution skipped: Placeholder command ('${cleanCmd}') detected. Please specify actual command.`;
       }
     }
+
+    // Risk classification from security module
+    try {
+      const risk = security.classifyCommand(cleanCmd);
+      if (risk.level === "BLOCKED") {
+        return `🛡️ GARUDA SECURITY BLOCK: Command blocked by policy: ${cleanCmd}`;
+      }
+      if (risk.level === "FOUNDER_ONLY") {
+        return `⚠️ GARUDA SOVEREIGN GATEKEEPER: Execution of '${cleanCmd}' blocked. Git commit, push, and production deployments strictly require explicit prior command (aadesh) from Founder Praveen Mahawar.`;
+      }
+      if (risk.level === "CONFIRM_REQUIRED" && !options.approved) {
+        return `⚠️ GARUDA APPROVAL REQUIRED: Command requires confirmation: ${cleanCmd}`;
+      }
+    } catch (_) {}
 
     // Strict Governance Guard
     const forbidden = ["git commit", "git push", "vercel deploy", "render deploy", "git branch -D main"];
@@ -155,7 +195,12 @@ class ToolRunner {
 
   static viewFile(filePath, startLine = 1, endLine = 150) {
     if (!filePath) return "Error: filePath required.";
-    const resolved = path.isAbsolute(filePath) ? filePath : path.resolve(ROOT_DIR, filePath);
+    let resolved;
+    try {
+      resolved = security.resolveSafeRepositoryPath(filePath, ROOT_DIR);
+    } catch (err) {
+      return err.message;
+    }
     if (!fs.existsSync(resolved)) return `Error: File not found: ${filePath}`;
 
     try {
@@ -173,9 +218,21 @@ class ToolRunner {
 
   static writeFile(filePath, content) {
     if (!filePath || content === undefined) return "Error: filePath and content required.";
-    const resolved = path.isAbsolute(filePath) ? filePath : path.resolve(ROOT_DIR, filePath);
+    let resolved;
+    try {
+      resolved = security.resolveSafeRepositoryPath(filePath, ROOT_DIR);
+    } catch (err) {
+      return err.message;
+    }
 
     try {
+      const backupsDir = path.join(ROOT_DIR, ".garuda", "backups");
+      if (fs.existsSync(resolved)) {
+        fs.mkdirSync(backupsDir, { recursive: true });
+        const baseName = path.basename(filePath);
+        fs.copyFileSync(resolved, path.join(backupsDir, `${baseName}_${Date.now()}.bak`));
+      }
+
       fs.mkdirSync(path.dirname(resolved), { recursive: true });
       fs.writeFileSync(resolved, content, "utf8");
       const sha256 = crypto.createHash("sha256").update(content).digest("hex");
@@ -189,7 +246,12 @@ class ToolRunner {
     if (!filePath || targetContent === undefined || replacementContent === undefined) {
       return "Error: filePath, targetContent, and replacementContent required.";
     }
-    const resolved = path.isAbsolute(filePath) ? filePath : path.resolve(ROOT_DIR, filePath);
+    let resolved;
+    try {
+      resolved = security.resolveSafeRepositoryPath(filePath, ROOT_DIR);
+    } catch (err) {
+      return err.message;
+    }
     if (!fs.existsSync(resolved)) return `Error: File not found: ${filePath}`;
 
     try {
@@ -207,7 +269,12 @@ class ToolRunner {
   }
 
   static listDir(dirPath = "") {
-    const resolved = path.isAbsolute(dirPath) ? dirPath : path.resolve(ROOT_DIR, dirPath);
+    let resolved;
+    try {
+      resolved = security.resolveSafeRepositoryPath(dirPath || ".", ROOT_DIR);
+    } catch (err) {
+      return err.message;
+    }
     if (!fs.existsSync(resolved)) return `Error: Directory not found: ${dirPath}`;
 
     try {
@@ -495,6 +562,25 @@ function dispatchCommand(input) {
     return { type: "print", output: ToolRunner.findFiles(query) };
   }
 
+  // 9. Active Model Providers & Router Telemetry
+  if (["/providers", "providers", "/router", "router"].includes(lower)) {
+    const stats = getCoreRouter().getStats();
+    return {
+      type: "print",
+      output: [
+        `${C.gold}🦅 GARUDA ModelRouter Telemetry${C.reset}`,
+        `Registered Providers: ${stats.registeredProviders.join(", ")}`,
+        `Live Calls: ${stats.liveCallCount} | Fallback Calls: ${stats.fallbackCallCount} | Tokens: ${stats.totalTokens} | Spend: $${stats.currentSpendUSD}`
+      ].join("\n")
+    };
+  }
+
+  // 10. Multi-Level Core Orchestra: orchestra <objective> | core <objective>
+  if (lower.startsWith("orchestra ") || lower.startsWith("/orchestra ") || lower.startsWith("core ") || lower.startsWith("/core ")) {
+    const objective = trimmed.replace(/^\/?(?:orchestra|core)\s+/i, "").trim();
+    return { type: "orchestra", objective };
+  }
+
   return null;
 }
 
@@ -528,79 +614,43 @@ function localSovereignEngine(userMessage, conversationHistory) {
   return `Praveen ji, main GARUDA hoon—aapka sovereign autonomous AI companion.\nAbhi external cloud LLM connection unreachable hai, lekin hamara Local Decision Engine active hai aur workspace par poora control hai.\n\nAap direct commands jaise \`status\`, \`doctor\`, \`review <file>\`, \`find <query>\` ya local tests execute kar sakte hain. Bataiye, kya inspect karna hai?`;
 }
 
-// Multi-Tier Resilient LLM Caller
+// Multi-Tier Resilient LLM Caller (Wired to Upgraded core/ ModelRouter)
 async function callAgentLLM(conversation) {
-  // Tier 1: Groq LPUs (Sub-Second Latency, High Reliability)
-  if (GROQ_API_KEY) {
-    const groqModels = ["qwen/qwen3.8-27b", "openai/gpt-oss-20b", "openai/gpt-oss-120b"];
-    for (const m of groqModels) {
-      try {
-        const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-          method: "POST",
-          headers: {
-            "Authorization": `Bearer ${GROQ_API_KEY}`,
-            "Content-Type": "application/json"
-          },
-          body: JSON.stringify({
-            model: m,
-            messages: [
-              { role: "system", content: SYSTEM_PROMPT },
-              ...conversation
-            ],
-            temperature: 0.2
-          }),
-          signal: AbortSignal.timeout(15000)
-        });
-
-        if (res.ok) {
-          const data = await res.json();
-          const text = data.choices?.[0]?.message?.content;
-          if (text && text.trim().length > 0) {
-            return text;
-          }
-        }
-      } catch (_) {}
-    }
-  }
-
-  // Tier 2: Google Gemini (Multimodal Cloud with Quota Interception)
-  if (GEMINI_API_KEY) {
-    try {
-      const contents = conversation.map(msg => ({
-        role: msg.role === "assistant" ? "model" : "user",
-        parts: [{ text: msg.content }]
-      }));
-
-      const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${GEMINI_API_KEY}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          systemInstruction: {
-            parts: [{ text: SYSTEM_PROMPT }]
-          },
-          contents,
-          generationConfig: {
-            temperature: 0.2,
-            maxOutputTokens: 2500
-          }
-        }),
-        signal: AbortSignal.timeout(10000)
-      });
-
-      if (res.ok) {
-        const data = await res.json();
-        const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
-        if (text && text.trim().length > 0) return text;
+  try {
+    const router = getCoreRouter();
+    const transcript = conversation
+      .map((m) => `${m.role === "assistant" ? "ASSISTANT" : "USER"}: ${m.content}`)
+      .join("\n\n");
+    const result = await router.routeAndExecute({
+      taskType: "CODE_GENERATION",
+      prompt: transcript,
+      context: {
+        systemPrompt: SYSTEM_PROMPT,
+        temperature: 0.2,
+        maxOutputTokens: 2500
       }
-    } catch (_) {}
-  }
+    });
+    if (result && !result.isMockFallback && result.content && result.content.trim().length > 0) {
+      return result.content;
+    }
+  } catch (_) {}
 
   // Fallback to null (signals runAgentTurn to use localSovereignEngine)
   return null;
 }
 
+async function runCoreOrchestra(objective) {
+  const engine = getCoreEngine();
+  const report = await engine.executeAutonomousMission(objective, {
+    strictLive: false,
+    requireFounderApproval: true
+  });
+  return report;
+}
+
 // Agentic Execution Loop
-async function runAgentTurn(userMessage, conversationHistory, onLog = console.log) {
+async function runAgentTurn(userMessage, conversationHistory, onLog = console.log, options = {}) {
+  const log = typeof onLog === "function" ? onLog : () => {};
   conversationHistory.push({ role: "user", content: userMessage });
   let maxSteps = 8;
   let step = 0;
@@ -620,8 +670,8 @@ async function runAgentTurn(userMessage, conversationHistory, onLog = console.lo
     const actionMatch = responseText.match(/<action\s+name=["']([^"']+)["']>([\s\S]*?)<\/action>/i);
     const thoughtMatch = responseText.match(/<thought>([\s\S]*?)<\/thought>/i);
 
-    if (thoughtMatch && onLog) {
-      onLog(`${C.dim}💭 [GARUDA Reason] ${thoughtMatch[1].trim()}${C.reset}`);
+    if (thoughtMatch) {
+      log(`${C.dim}💭 [GARUDA Reason] ${thoughtMatch[1].trim()}${C.reset}`);
     }
 
     if (!actionMatch) {
@@ -635,12 +685,12 @@ async function runAgentTurn(userMessage, conversationHistory, onLog = console.lo
     const toolParamsRaw = actionMatch[2].trim();
     const toolParams = parseToolParams(toolParamsRaw);
 
-    onLog(`${C.gold}⚡ [GARUDA Tool] ${toolName}${C.reset}(${C.cyan}${JSON.stringify(toolParams)}${C.reset})`);
+    log(`${C.gold}⚡ [GARUDA Tool] ${toolName}${C.reset}(${C.cyan}${JSON.stringify(toolParams)}${C.reset})`);
 
     let toolResult = "";
     switch (toolName) {
       case "run_command":
-        toolResult = ToolRunner.runCommand(toolParams.cmd || toolParams.command || toolParams.raw);
+        toolResult = ToolRunner.runCommand(toolParams.cmd || toolParams.command || toolParams.raw, options);
         break;
       case "view_file":
         toolResult = ToolRunner.viewFile(toolParams.filePath || toolParams.file, toolParams.startLine, toolParams.endLine);
@@ -735,6 +785,17 @@ async function startRepl() {
         rl.prompt();
         return;
       }
+      if (dispatched.type === "orchestra") {
+        console.log(`${C.gold}🦅 [GARUDA Core Orchestra] Executing: "${dispatched.objective}"${C.reset}`);
+        try {
+          const report = await runCoreOrchestra(dispatched.objective);
+          console.log(`\n${C.cyan}${JSON.stringify(report, null, 2)}${C.reset}\n`);
+        } catch (err) {
+          console.log(`\n${C.red}Orchestra error: ${err.message}${C.reset}\n`);
+        }
+        rl.prompt();
+        return;
+      }
     }
 
     console.log(`${C.dim}⏳ [GARUDA soch raha hai...]${C.reset}`);
@@ -775,6 +836,13 @@ async function main() {
         process.exitCode = 0;
         return;
       }
+      if (dispatched.type === "orchestra") {
+        console.log(`\n${C.gold}🦅 [GARUDA Core Orchestra] Executing: "${dispatched.objective}"${C.reset}\n`);
+        const report = await runCoreOrchestra(dispatched.objective);
+        console.log(JSON.stringify(report, null, 2));
+        process.exitCode = 0;
+        return;
+      }
     }
 
     // 2. Agentic Task Execution
@@ -803,4 +871,15 @@ if (require.main === module) {
   });
 }
 
-module.exports = { main, runAgentTurn, ToolRunner, dispatchCommand, localSovereignEngine };
+module.exports = {
+  main,
+  runAgentTurn,
+  ToolRunner,
+  dispatchCommand,
+  localSovereignEngine,
+  security,
+  toolParser,
+  contextManager,
+  diffEngine,
+  sessionManager
+};

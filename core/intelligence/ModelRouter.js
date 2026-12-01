@@ -10,16 +10,20 @@ const path = require("path");
 const PROVIDERS = {
   GEMINI: "gemini",
   GROQ: "groq",
+  CEREBRAS: "cerebras",
+  CLOUDFLARE: "cloudflare",
+  NVIDIA: "nvidia",
+  OLLAMA: "ollama",
   CLAUDE: "anthropic",
   OPENAI: "openai",
   LOCAL_INFERENCE: "local_inference"
 };
 
 const TASK_COMPLEXITY_ROUTING = {
-  ARCHITECTURAL_REASONING: ["groq", "gemini", "anthropic", "openai"],
-  CODE_GENERATION: ["gemini", "groq", "anthropic", "openai"],
-  FAST_HEURISTICS: ["groq", "gemini", "local_inference"],
-  ROUTINE_ROUTING: ["gemini", "groq", "local_inference"]
+  ARCHITECTURAL_REASONING: ["groq", "gemini", "cerebras", "nvidia", "cloudflare", "anthropic", "openai", "ollama"],
+  CODE_GENERATION: ["gemini", "groq", "cerebras", "cloudflare", "nvidia", "anthropic", "openai", "ollama"],
+  FAST_HEURISTICS: ["groq", "cerebras", "cloudflare", "gemini", "nvidia", "ollama", "local_inference"],
+  ROUTINE_ROUTING: ["cloudflare", "gemini", "groq", "cerebras", "ollama", "local_inference"]
 };
 
 const MODEL_TIERS = {
@@ -34,6 +38,30 @@ const MODEL_TIERS = {
     CODE_GENERATION: "qwen/qwen3.8-27b",
     FAST_HEURISTICS: "openai/gpt-oss-20b",
     ROUTINE_ROUTING: "openai/gpt-oss-20b"
+  },
+  cerebras: {
+    ARCHITECTURAL_REASONING: "gpt-oss-120b",
+    CODE_GENERATION: "qwen-3.8-27b",
+    FAST_HEURISTICS: "qwen-3.8-27b",
+    ROUTINE_ROUTING: "qwen-3.8-27b"
+  },
+  cloudflare: {
+    ARCHITECTURAL_REASONING: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+    CODE_GENERATION: "@cf/meta/llama-3.1-8b-instruct",
+    FAST_HEURISTICS: "@cf/meta/llama-3.1-8b-instruct",
+    ROUTINE_ROUTING: "@cf/meta/llama-3.1-8b-instruct"
+  },
+  nvidia: {
+    ARCHITECTURAL_REASONING: "mistralai/mistral-large-4-1t-a52b",
+    CODE_GENERATION: "mistralai/mistral-large-4-1t-a52b",
+    FAST_HEURISTICS: "mistralai/mistral-large-4-1t-a52b",
+    ROUTINE_ROUTING: "mistralai/mistral-large-4-1t-a52b"
+  },
+  ollama: {
+    ARCHITECTURAL_REASONING: process.env.GARUDA_OLLAMA_MODEL || "qwen2.5-coder:3b",
+    CODE_GENERATION: process.env.GARUDA_OLLAMA_MODEL || "qwen2.5-coder:3b",
+    FAST_HEURISTICS: process.env.GARUDA_OLLAMA_MODEL || "qwen2.5-coder:3b",
+    ROUTINE_ROUTING: process.env.GARUDA_OLLAMA_MODEL || "qwen2.5-coder:3b"
   },
   anthropic: {
     ARCHITECTURAL_REASONING: "claude-3-5-sonnet-latest",
@@ -380,52 +408,178 @@ class ModelRouter {
       this.registerAdapter("openai", {
         name: "OpenAI GPT",
         isAvailable: () => !this.offlineMode && process.env.GARUDA_OFFLINE_MODE !== "true" && Boolean(process.env.OPENAI_API_KEY),
-        execute: async ({ prompt, context = {}, taskType = "CODE_GENERATION", preferredProvider = null }) => {
-          const model = this.resolveModel("openai", taskType, context, preferredProvider);
+        execute: ({ prompt, context = {}, taskType = "CODE_GENERATION", preferredProvider = null }) =>
+          this.executeOpenAICompatible({
+            providerKey: "openai",
+            endpoint: "https://api.openai.com/v1/chat/completions",
+            apiKey: process.env.OPENAI_API_KEY,
+            model: this.resolveModel("openai", taskType, context, preferredProvider),
+            prompt,
+            context,
+            costPerMillionUSD: 2.5
+          })
+      });
+    }
+
+    if (process.env.CEREBRAS_API_KEY) {
+      this.registerAdapter("cerebras", {
+        name: "Cerebras Wafer-Scale Inference",
+        isAvailable: () => !this.offlineMode && process.env.GARUDA_OFFLINE_MODE !== "true" && Boolean(process.env.CEREBRAS_API_KEY),
+        execute: ({ prompt, context = {}, taskType = "FAST_HEURISTICS", preferredProvider = null }) =>
+          this.executeOpenAICompatible({
+            providerKey: "cerebras",
+            endpoint: "https://api.cerebras.ai/v1/chat/completions",
+            apiKey: process.env.CEREBRAS_API_KEY,
+            model: this.resolveModel("cerebras", taskType, context, preferredProvider),
+            prompt,
+            context,
+            costPerMillionUSD: 0.1
+          })
+      });
+    }
+
+    if (process.env.NVIDIA_API_KEY) {
+      this.registerAdapter("nvidia", {
+        name: "NVIDIA NIM Inference",
+        isAvailable: () => !this.offlineMode && process.env.GARUDA_OFFLINE_MODE !== "true" && Boolean(process.env.NVIDIA_API_KEY),
+        execute: ({ prompt, context = {}, taskType = "FAST_HEURISTICS", preferredProvider = null }) =>
+          this.executeOpenAICompatible({
+            providerKey: "nvidia",
+            endpoint: "https://integrate.api.nvidia.com/v1/chat/completions",
+            apiKey: process.env.NVIDIA_API_KEY,
+            model: this.resolveModel("nvidia", taskType, context, preferredProvider),
+            prompt,
+            context,
+            costPerMillionUSD: 0
+          })
+      });
+    }
+
+    if (process.env.CLOUDFLARE_API_TOKEN && process.env.CLOUDFLARE_ACCOUNT_ID) {
+      this.registerAdapter("cloudflare", {
+        name: "Cloudflare Workers AI",
+        isAvailable: () => !this.offlineMode && process.env.GARUDA_OFFLINE_MODE !== "true" && Boolean(process.env.CLOUDFLARE_API_TOKEN && process.env.CLOUDFLARE_ACCOUNT_ID),
+        execute: async ({ prompt, context = {}, taskType = "FAST_HEURISTICS", preferredProvider = null }) => {
+          const model = this.resolveModel("cloudflare", taskType, context, preferredProvider);
           const messages = [];
           if (context.systemPrompt) messages.push({ role: "system", content: context.systemPrompt });
           messages.push({ role: "user", content: prompt });
-          const payload = {
-            model,
-            messages,
-            temperature: context.temperature ?? 0.2,
-            max_tokens: context.maxOutputTokens ?? 2048
-          };
-          if (context.jsonMode && /json/i.test(`${context.systemPrompt || ""} ${prompt}`)) {
-            payload.response_format = { type: "json_object" };
-          }
-          const res = await fetch("https://api.openai.com/v1/chat/completions", {
+          const res = await fetch(`https://api.cloudflare.com/client/v4/accounts/${process.env.CLOUDFLARE_ACCOUNT_ID}/ai/run/${model}`, {
             method: "POST",
             headers: {
               "Content-Type": "application/json",
-              Authorization: `Bearer ${process.env.OPENAI_API_KEY}`
+              Authorization: `Bearer ${process.env.CLOUDFLARE_API_TOKEN}`
             },
-            body: JSON.stringify(payload),
+            body: JSON.stringify({
+              messages,
+              temperature: context.temperature ?? 0.2,
+              max_tokens: context.maxOutputTokens ?? 2048
+            }),
             signal: AbortSignal.timeout(this.timeoutMs)
           });
           const rawBody = await res.text();
           let data = null;
           try { data = JSON.parse(rawBody); } catch (_) {}
-          if (!res.ok) {
-            throw new Error(`OPENAI_HTTP_${res.status}: ${data?.error?.message || rawBody.slice(0, 200) || res.statusText}`);
+          if (!res.ok || (data && data.success === false)) {
+            const errMsg = data?.errors?.[0]?.message || rawBody.slice(0, 200) || res.statusText;
+            throw new Error(`CLOUDFLARE_HTTP_${res.status}: ${errMsg}`);
           }
-          if (!data) {
-            throw new Error("OPENAI_INVALID_JSON_RESPONSE");
-          }
-          const content = data?.choices?.[0]?.message?.content?.trim();
-          if (!content) throw new Error("OPENAI_EMPTY_RESPONSE");
-          const tokensUsed = data?.usage?.total_tokens || 0;
+          const content = data?.result?.response?.trim();
+          if (!content) throw new Error("CLOUDFLARE_EMPTY_RESPONSE");
+          const tokensUsed = data?.result?.usage?.total_tokens || Math.ceil((prompt.length + content.length) / 4);
           return {
-            provider: "openai",
+            provider: "cloudflare",
             model,
             content,
             tokensUsed,
-            costEstimateUSD: Number(((tokensUsed / 1_000_000) * 2.5).toFixed(6)),
+            costEstimateUSD: 0,
             isMockFallback: false
           };
         }
       });
     }
+
+    this.registerAdapter("ollama", {
+      name: "Ollama Local Free Inference",
+      isAvailable: () => !this.offlineMode && !this.strictLive && process.env.GARUDA_OFFLINE_MODE !== "true" && process.env.GARUDA_OLLAMA_ENABLED !== "false",
+      execute: async ({ prompt, context = {}, taskType = "FAST_HEURISTICS", preferredProvider = null }) => {
+        const baseUrl = String(process.env.GARUDA_OLLAMA_URL || "http://127.0.0.1:11434").replace(/\/+$/, "");
+        const model = this.resolveModel("ollama", taskType, context, preferredProvider);
+        const messages = [];
+        if (context.systemPrompt) messages.push({ role: "system", content: context.systemPrompt });
+        messages.push({ role: "user", content: prompt });
+        const res = await fetch(`${baseUrl}/api/chat`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            model,
+            messages,
+            stream: false,
+            options: { temperature: context.temperature ?? 0.2 }
+          }),
+          signal: AbortSignal.timeout(Math.min(this.timeoutMs, 15000))
+        });
+        const rawBody = await res.text();
+        let data = null;
+        try { data = JSON.parse(rawBody); } catch (_) {}
+        if (!res.ok) {
+          throw new Error(`OLLAMA_HTTP_${res.status}: ${data?.error || rawBody.slice(0, 200) || res.statusText}`);
+        }
+        const content = data?.message?.content?.trim();
+        if (!content) throw new Error("OLLAMA_EMPTY_RESPONSE");
+        const tokensUsed = (data?.prompt_eval_count || 0) + (data?.eval_count || 0) || Math.ceil((prompt.length + content.length) / 4);
+        return {
+          provider: "ollama",
+          model,
+          content,
+          tokensUsed,
+          costEstimateUSD: 0,
+          isMockFallback: false
+        };
+      }
+    });
+  }
+
+  async executeOpenAICompatible({ providerKey, endpoint, apiKey, model, prompt, context = {}, costPerMillionUSD = 0 }) {
+    const messages = [];
+    if (context.systemPrompt) messages.push({ role: "system", content: context.systemPrompt });
+    messages.push({ role: "user", content: prompt });
+    const payload = {
+      model,
+      messages,
+      temperature: context.temperature ?? 0.2,
+      max_tokens: context.maxOutputTokens ?? 2048
+    };
+    if (context.jsonMode && /json/i.test(`${context.systemPrompt || ""} ${prompt}`)) {
+      payload.response_format = { type: "json_object" };
+    }
+    const res = await fetch(endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${apiKey}`
+      },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(this.timeoutMs)
+    });
+    const rawBody = await res.text();
+    let data = null;
+    try { data = JSON.parse(rawBody); } catch (_) {}
+    if (!res.ok) {
+      throw new Error(`${providerKey.toUpperCase()}_HTTP_${res.status}: ${data?.error?.message || rawBody.slice(0, 200) || res.statusText}`);
+    }
+    if (!data) throw new Error(`${providerKey.toUpperCase()}_INVALID_JSON_RESPONSE`);
+    const content = data?.choices?.[0]?.message?.content?.trim();
+    if (!content) throw new Error(`${providerKey.toUpperCase()}_EMPTY_RESPONSE`);
+    const tokensUsed = data?.usage?.total_tokens || Math.ceil((prompt.length + content.length) / 4);
+    return {
+      provider: providerKey,
+      model,
+      content,
+      tokensUsed,
+      costEstimateUSD: Number(((tokensUsed / 1_000_000) * costPerMillionUSD).toFixed(6)),
+      isMockFallback: false
+    };
   }
 
   registerAdapter(providerKey, adapter) {
@@ -528,10 +682,10 @@ class ModelRouter {
               this.modelCooldowns.set(modelKey, Date.now() + cooldownMs);
             } else if (/_HTTP_404/i.test(msg)) {
               this.modelCooldowns.set(modelKey, Date.now() + 600000);
-            } else if (/_HTTP_(401|403)/i.test(msg)) {
-              // Auth failure affects the entire provider key: trip circuit breaker immediately
+            } else if (/_HTTP_(401|402|403)/i.test(msg)) {
+              // Auth or billing/quota failure affects the entire provider key: trip circuit breaker immediately
               this.providerFailures.set(providerKey, 3);
-              console.warn(`[ModelRouter] Provider '${providerKey}' authentication failed; tripping circuit breaker. Reason:`, err.message);
+              console.warn(`[ModelRouter] Provider '${providerKey}' auth/quota failed; tripping circuit breaker. Reason:`, err.message);
               break;
             } else {
               this.providerFailures.set(providerKey, (this.providerFailures.get(providerKey) || 0) + 1);

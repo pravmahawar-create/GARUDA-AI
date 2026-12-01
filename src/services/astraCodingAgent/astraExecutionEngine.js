@@ -323,7 +323,39 @@ class AstraExecutionEngine {
   async callLLM(prompt, options = {}) {
     const startTime = Date.now();
 
-    // 0. Primary Sovereign AI Multi-Provider Cascade (Vault Sync + Gemini Primary Failover)
+    // 0A. Upgraded Core ModelRouter (Gemini, Groq, Cloudflare Workers AI, Cerebras, NVIDIA with circuit breakers)
+    if (process.env.GARUDA_OFFLINE_MODE !== "true") {
+      try {
+        if (!this._coreModelRouter) {
+          const { ModelRouter } = require("../../../core/intelligence/ModelRouter");
+          this._coreModelRouter = new ModelRouter({ strictLive: true, maxCallsPerSession: 200 });
+        }
+        const routed = await this._coreModelRouter.routeAndExecute({
+          taskType: "CODE_GENERATION",
+          prompt,
+          context: {
+            systemPrompt: "You are GARUDA Astra/Pawan, an elite sovereign AI software architect created by Praveen Mahawar. You always output valid, clean JSON with zero conversational filler.",
+            temperature: options.temperature ?? 0.1,
+            maxOutputTokens: options.maxTokens || 4096
+          }
+        });
+        if (routed && !routed.isMockFallback && routed.content) {
+          this.lastInferenceTelemetry = {
+            provider: routed.routedProvider || routed.provider,
+            model: routed.model,
+            tokens: routed.tokensUsed || "UNKNOWN",
+            latencyMs: routed.latencyMs || (Date.now() - startTime),
+            cascadeAttempts: ["core_model_router"],
+            timestamp: new Date().toISOString()
+          };
+          return routed.content;
+        }
+      } catch (routerErr) {
+        console.warn("[Astra/Pawan] Core ModelRouter fallback note:", routerErr.message);
+      }
+    }
+
+    // 0B. Secondary Sovereign AI Multi-Provider Cascade (Vault Sync + Gemini Primary Failover)
     try {
       const cascade = require("../sovereignAiCascadeService");
       const cascadeResult = await cascade.generateCompletion({
