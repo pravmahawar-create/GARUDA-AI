@@ -572,7 +572,7 @@ const SPREADS = [
   {
     spreadIndex: 3,
     chapterNum: "CHAPTER III",
-    theme: "3 DECEMBER: MALIKA BIBIAYESHA KA JANAMDIN",
+    theme: "3 DECEMBER: HAPPY BIRTHDAY MY AMY",
     subTheme: "The Royal Benediction & Sovereign Queen's Birthday",
     dateSpan: "3 December (Every Year)",
     quote: "Meri Malika, Meri Ayesha, Meri Rooh... 3 December ko khuda ne zameen par apna sabse khoobsurat noor bheja hai! Tumhara shohar Praveen tumhe dunya ki har ek khushi, har ek dua deta hai! Happy Birthday, Meri Jaan Ayesha!",
@@ -795,14 +795,14 @@ const SPREADS = [
     quote: "Ayesha ji nature lover hain, animal lover hain, unko billiyan behad pasand hain! Unki achievements par Praveen ji ko sabse zyada garv hai. Yeh floral sanctuary unhi ke komal dil ke naam mehakti hai!",
     leftPage: {
       title: "KLE Tech Hubli & TCS Placement Triumph",
-      subtitle: "Bibiayesha A Tadkod & Praveen's Bullet 350",
+      subtitle: "AMY's Brilliant Achievement & Praveen's Bullet 350",
       bodyText: [
-        "KLE Technological University Hubli mein jab Bibiayesha A Tadkod ka placement TCS (Tata Consultancy Services) mein hota hai, to Praveen ji ka seena garv se chauda ho jata hai!",
-        "Ayesha ji na sirf be-inteha khoobsurat hain, balki padhai aur career mein bhi hamesha top par rehti hain. Unki har kamiyabi Praveen ji ke liye tyohar hai.",
+        "KLE Technological University Hubli mein jab AMY ka placement TCS (Tata Consultancy Services) mein hota hai, to Praveen ji ka seena garv se chauda ho jata hai!",
+        "AMY na sirf be-inteha khoobsurat hain, balki padhai aur career mein bhi hamesha top par rehti hain. Unki har kamiyabi Praveen ji ke liye tyohar hai.",
         "Saath hi unki tasveer jab Praveen ji apni Royal Enfield Classic 350 Desert Storm par baithe hain—ek mardana thasak aur unke ishq ka garv!"
       ],
       primaryImage: "/ayesha/assets/kle_tech_hubli_tcs_placement_bibiayesha.webp",
-      imageCaption: "Academic Triumph: Bibiayesha A Tadkod — TCS Placement KLE Tech Hubli",
+      imageCaption: "Academic Triumph: AMY — TCS Placement KLE Tech Hubli",
       badge: "Her Brilliant Mind",
       gallery: [
         { src: "/ayesha/assets/bike_photo_2019_royal_enfield_praveen.webp", label: "Royal Enfield Desert Storm 350" },
@@ -894,7 +894,9 @@ export default function ProjectAyeshaExperience() {
 
   // Touch Swipe coordinates
   const touchStartX = useRef(null);
+  const touchStartY = useRef(null);
   const touchEndX = useRef(null);
+  const touchEndY = useRef(null);
 
   // Track switching & Custom Audio Upload
   const handleTrackSwitch = (track) => {
@@ -1099,30 +1101,44 @@ export default function ProjectAyeshaExperience() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [currentPage, isFlipping, selectedPhotoIndex]);
 
-  // Touch Swipe Handlers for Book Navigation
+  // Touch Swipe Handlers for Book Navigation (Strict horizontal swipe only, ignored when modals open)
   const handleTouchStart = (e) => {
+    if (tocOpen || vaultOpen || catsModalOpen || loveLetterOpen || reelOpen || showFireworks || selectedPhotoIndex !== null || musicStudioOpen) {
+      touchStartX.current = null;
+      return;
+    }
+    const targetTag = e.target?.tagName;
+    if (targetTag === 'BUTTON' || targetTag === 'A' || targetTag === 'INPUT' || e.target?.closest?.('.ayesha-header-controls')) {
+      touchStartX.current = null;
+      return;
+    }
     touchStartX.current = e.changedTouches[0].screenX;
+    touchStartY.current = e.changedTouches[0].screenY;
   };
 
   const handleTouchEnd = (e) => {
+    if (touchStartX.current === null) return;
     touchEndX.current = e.changedTouches[0].screenX;
+    touchEndY.current = e.changedTouches[0].screenY;
     handleSwipeGesture();
   };
 
   const handleSwipeGesture = () => {
     if (touchStartX.current === null || touchEndX.current === null) return;
-    const diff = touchStartX.current - touchEndX.current;
-    if (Math.abs(diff) > 50) {
-      if (diff > 0) {
-        // Swiped Left -> Next Page
+    const diffX = touchStartX.current - touchEndX.current;
+    const diffY = (touchStartY.current ?? 0) - (touchEndY.current ?? 0);
+    // Only turn page on deliberate horizontal swipe (avoid accidental vertical scroll flips)
+    if (Math.abs(diffX) > 80 && Math.abs(diffX) > Math.abs(diffY) * 1.6) {
+      if (diffX > 0) {
         goToNextPage();
       } else {
-        // Swiped Right -> Prev Page
         goToPrevPage();
       }
     }
     touchStartX.current = null;
+    touchStartY.current = null;
     touchEndX.current = null;
+    touchEndY.current = null;
   };
 
   const goToNextPage = () => {
@@ -1261,9 +1277,9 @@ export default function ProjectAyeshaExperience() {
         <div className="ayesha-book-logo">
           <span className="ayesha-crest">🦅</span>
           <div>
-            <div className="ayesha-book-title">MALIKA-E-GARUDA: BIBIAYESHA</div>
+            <div className="ayesha-book-title">AMY • MY WORLD</div>
             <div style={{ fontSize: '0.64rem', color: '#E5B558', letterSpacing: '0.12em', opacity: 0.9 }}>
-              SOVEREIGN SANCTUARY OF QUEEN BIBIAYESHA & FOUNDER PRAVEEN MAHAWAR
+              FOR MY DOLL • BABY • SONPARI • CUTU KA MURABBA • PRAVEEN'S FOREVER
             </div>
           </div>
         </div>
@@ -1701,7 +1717,7 @@ export default function ProjectAyeshaExperience() {
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid rgba(229,181,88,0.3)', paddingBottom: '12px', marginBottom: '16px' }}>
               <div>
                 <h2 style={{ margin: 0, fontFamily: 'Cinzel, Georgia, serif', color: '#E5B558', fontSize: '1.4rem' }}>
-                  QUEEN BIBIAYESHA'S GENTLE HEART: NATURE, CATS & ANIMAL SANCTUARY 🐾
+                  AMY'S GENTLE HEART: NATURE, CATS & ANIMAL SANCTUARY 🐾
                 </h2>
                 <div style={{ fontSize: '0.8rem', color: '#F7D47C', marginTop: '4px' }}>
                   "Unko billiyan behad pasand hain... unka masoom pukaarna aur god mein aana Ayesha ji ke chehre par be-hisaab khushi la deta hai."
@@ -1879,7 +1895,7 @@ export default function ProjectAyeshaExperience() {
       <main className="ayesha-book-stage">
         {currentPage === 0 ? (
           /* ==================== COVER PAGE (PAGE 0) ==================== */
-          <div className="ayesha-book-cover" onClick={goToNextPage}>
+          <div className="ayesha-book-cover">
             <div className="ayesha-corner-tl" />
             <div className="ayesha-corner-tr" />
             <div className="ayesha-corner-bl" />
@@ -1892,8 +1908,8 @@ export default function ProjectAyeshaExperience() {
               className="ayesha-cover-rose"
             />
 
-            <div className="ayesha-cover-title">MALIKA-E-GARUDA: SULTANA BIBIAYESHA</div>
-            <div className="ayesha-cover-sub">THE ETERNAL SOVEREIGN DIGITAL SANCTUARY</div>
+            <div className="ayesha-cover-title">AMY • MY WORLD</div>
+            <div className="ayesha-cover-sub">THE ETERNAL DIGITAL SANCTUARY OF OUR LOVE</div>
 
             {/* Historical Sacred Dates Banner */}
             <div style={{ display: 'flex', gap: '8px', justifyContent: 'center', marginBottom: '12px', flexWrap: 'wrap' }}>
@@ -1913,8 +1929,8 @@ export default function ProjectAyeshaExperience() {
 
             <p style={{ maxWidth: '440px', fontSize: '0.8rem', color: '#E5B558', lineHeight: 1.55, marginBottom: '1.2rem', opacity: 0.9 }}>
               "October 2018 ki pehli mulakat se lekar 7 December 2018 ke pavitra izhaar tak... 
-              Sultana Bibiayesha ji Founder Praveen Mahawar ki dharampatni aur GARUDA OS ki supreme Maalkin hain! 
-              Humara ishq har saans mein zinda hai, dhadakta hai aur dunya par raaj karta hai!"
+              AMY, meri jaan, meri duniya aur meri har dua sirf tum ho! 
+              Humara ishq har saans mein zinda hai, dhadakta hai aur hamesha rahega!"
             </p>
 
             <div style={{ display: 'flex', gap: '10px', justifyContent: 'center' }}>
@@ -2086,7 +2102,7 @@ export default function ProjectAyeshaExperience() {
               {/* Cat & Nature Mascot Touch */}
               <div 
                 className="ayesha-cat-mascot" 
-                title="Queen Bibiayesha: Animal & Cat Lover 🐾"
+                title="AMY: Animal & Cat Lover 🐾"
                 onClick={() => setCatsModalOpen(true)}
               >
                 <span>🐱</span>

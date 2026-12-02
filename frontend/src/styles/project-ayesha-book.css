@@ -134,20 +134,21 @@
 /* 3. 3D Book Stage (Widescreen Centered) */
 .ayesha-book-stage {
   flex: 1;
+  min-height: 0;
   display: flex;
   align-items: center;
   justify-content: center;
   position: relative;
   z-index: 10;
   perspective: 2500px;
-  padding: 10px 20px;
+  padding: 10px 20px 68px;
 }
 
 /* The Physical Open Book Container */
 .ayesha-open-book {
   width: 92vw;
   max-width: 1240px;
-  height: 82vh;
+  height: 100%;
   max-height: 740px;
   background: var(--ayesha-parchment);
   border-radius: 12px;
@@ -223,18 +224,19 @@
 
 /* Nature & Cat Lover Mascot Touch */
 .ayesha-cat-mascot {
-  position: absolute;
-  bottom: 12px;
-  right: 18px;
+  position: relative;
+  margin-top: 14px;
+  margin-left: auto;
+  width: fit-content;
   display: flex;
   align-items: center;
   gap: 6px;
   font-size: 0.72rem;
   color: #786C5A;
-  background: rgba(229, 181, 88, 0.12);
-  padding: 3px 9px;
+  background: rgba(229, 181, 88, 0.14);
+  padding: 4px 10px;
   border-radius: 12px;
-  border: 1px solid rgba(229, 181, 88, 0.3);
+  border: 1px solid rgba(229, 181, 88, 0.35);
   z-index: 26;
   cursor: pointer;
   transition: transform 0.2s ease;
@@ -588,7 +590,15 @@
     display: none;
   }
   .ayesha-page-left, .ayesha-page-right {
-    padding: 1.15rem;
+    flex: none;
+    height: auto;
+    overflow: visible;
+    border-left: none;
+    border-right: none;
+    padding: 1.25rem 1.1rem;
+  }
+  .ayesha-page-left {
+    border-bottom: 2px dashed rgba(229, 181, 88, 0.45);
   }
   .ayesha-page-title {
     font-size: 1.15rem;
