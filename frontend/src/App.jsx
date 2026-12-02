@@ -73,8 +73,8 @@ function AppRoutes() {
   const [customer, setCustomer] = useState(null);
 
   useEffect(() => {
-    // Project Ayesha Privacy Guardrail: Zero third-party tracking
-    if (window.location.pathname.startsWith("/experience/ayesha")) {
+    // Private Gift Experience Privacy Guardrail: Zero third-party tracking
+    if (window.location.pathname.startsWith("/gift/starlight")) {
       return;
     }
     initAttribution();
@@ -261,8 +261,8 @@ function AppRoutes() {
       <Route path="/scholar" element={<ScholarStudio />} />
       <Route path="/vidya" element={<ScholarStudio />} />
       <Route path="/research" element={<ScholarStudio />} />
-      {/* Project Ayesha — Private Dedicated Experience */}
-      <Route path="/experience/ayesha" element={<ProjectAyeshaExperience />} />
+      {/* Private Dedicated Gift Experience */}
+      <Route path="/gift/starlight" element={<ProjectAyeshaExperience />} />
 
       {/* Ring 3 Canonical — Creative Production OS (website-first) */}
       <Route path="/creative" element={<CreativeProductionWorkspace />} />

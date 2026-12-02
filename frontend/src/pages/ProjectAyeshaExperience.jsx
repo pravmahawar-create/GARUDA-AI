@@ -110,6 +110,29 @@ class SoundEffects {
       }
     } catch (e) {}
   }
+
+  playMysticalChime() {
+    this.init();
+    if (!this.ctx) return;
+    try {
+      const t = this.ctx.currentTime;
+      const notes = [783.99, 987.77, 1174.66, 1479.98]; // G5, B5, D6, F#6 celestial arpeggio
+      notes.forEach((freq, idx) => {
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = 'sine';
+        const start = t + idx * 0.055;
+        osc.frequency.setValueAtTime(freq, start);
+        gain.gain.setValueAtTime(0.001, start);
+        gain.gain.linearRampToValueAtTime(0.08, start + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0008, start + 0.36);
+        osc.connect(gain);
+        gain.connect(this.ctx.destination);
+        osc.start(start);
+        osc.stop(start + 0.38);
+      });
+    } catch (e) {}
+  }
 }
 
 const sfx = new SoundEffects();
@@ -831,23 +854,25 @@ const SPREADS = [
   }
 ];
 
-const PRIVATE_INVITE_KEY = 'amy-03dec-praveen-111';
+const PRIVATE_INVITE_KEY = 'moon-7749-note';
 
 export default function ProjectAyeshaExperience() {
   const [hasInviteAccess] = useState(() => {
     try {
       const paramKey = new URLSearchParams(window.location.search).get('key');
       if (paramKey === PRIVATE_INVITE_KEY) {
-        sessionStorage.setItem('ayesha_invite_key', PRIVATE_INVITE_KEY);
+        sessionStorage.setItem('private_gift_token', PRIVATE_INVITE_KEY);
         return true;
       }
-      return sessionStorage.getItem('ayesha_invite_key') === PRIVATE_INVITE_KEY;
+      return sessionStorage.getItem('private_gift_token') === PRIVATE_INVITE_KEY;
     } catch {
       return false;
     }
   });
 
   useEffect(() => {
+    const prevTitle = document.title;
+    document.title = 'A Special Gift ✨';
     let meta = document.querySelector('meta[name="robots"]');
     const prev = meta ? meta.getAttribute('content') : null;
     if (!meta) {
@@ -857,10 +882,13 @@ export default function ProjectAyeshaExperience() {
     }
     meta.setAttribute('content', 'noindex, nofollow');
     return () => {
+      document.title = prevTitle;
       if (prev) meta.setAttribute('content', prev);
     };
   }, []);
 
+  const [surpriseRevealed, setSurpriseRevealed] = useState(false);
+  const [pageMagicActive, setPageMagicActive] = useState(false);
   const [currentPage, setCurrentPage] = useState(0);
   const [isFlipping, setIsFlipping] = useState(false);
   const [selectedPhotoIndex, setSelectedPhotoIndex] = useState(null); // Index in vault for easy prev/next
@@ -870,11 +898,15 @@ export default function ProjectAyeshaExperience() {
   const [loveLetterOpen, setLoveLetterOpen] = useState(false);
   const [reelOpen, setReelOpen] = useState(false);
   const [activeReel, setActiveReel] = useState('real');
-  const [showFireworks, setShowFireworks] = useState(true);
+  const [showFireworks, setShowFireworks] = useState(false);
   const [backToast, setBackToast] = useState(false);
   const [vaultFilter, setVaultFilter] = useState('all');
   const lastBackPressRef = useRef(0);
   const navStateRef = useRef({});
+
+  useEffect(() => {
+    document.title = surpriseRevealed ? 'AMY • MY WORLD ✨' : 'A Special Gift ✨';
+  }, [surpriseRevealed]);
 
   useEffect(() => {
     if (!hasInviteAccess || !showFireworks) return;
@@ -882,12 +914,21 @@ export default function ProjectAyeshaExperience() {
     return () => clearTimeout(timer);
   }, [hasInviteAccess, showFireworks]);
 
-  // Audio State & Music Tracks (Default: Praveen's Own StarMaker Voice)
-  const [currentTrack, setCurrentTrack] = useState({
-    id: 'praveen_tauba',
-    name: "Tauba Yeh Saadagi (Praveen's Voice)",
-    src: '/ayesha/assets/praveen_tauba_yeh_saadagi.mp3'
-  });
+  // Audio State & Music Tracks (Default: Praveen's StarMaker Voice Loop)
+  const PRAVEEN_DUAL_PLAYLIST = [
+    {
+      id: 'praveen_tere_naam',
+      name: "Tere Naam Ka Deewana (Praveen's Voice)",
+      src: '/ayesha/assets/praveen_tere_naam_ka_deewana.mp3'
+    },
+    {
+      id: 'praveen_tauba',
+      name: "Tauba Yeh Saadagi (Praveen's Voice)",
+      src: '/ayesha/assets/praveen_tauba_yeh_saadagi.mp3'
+    }
+  ];
+
+  const [currentTrack, setCurrentTrack] = useState(PRAVEEN_DUAL_PLAYLIST[0]);
   const [isPlayingAudio, setIsPlayingAudio] = useState(false);
   const [audioVolume, setAudioVolume] = useState(0.6);
   const [musicStudioOpen, setMusicStudioOpen] = useState(false);
@@ -1220,9 +1261,70 @@ export default function ProjectAyeshaExperience() {
     touchEndY.current = null;
   };
 
+  const triggerPageMagic = () => {
+    sfx.playMysticalChime();
+    setPageMagicActive(true);
+    setTimeout(() => setPageMagicActive(false), 680);
+    // Burst golden stardust & celestial butterflies across the book canvas
+    const w = window.innerWidth || 400;
+    const h = window.innerHeight || 700;
+    for (let i = 0; i < 28; i++) {
+      const isButterfly = i % 5 === 0;
+      const angle = (Math.PI * 2 * i) / 28 + Math.random() * 0.3;
+      const speed = 1.6 + Math.random() * 3.8;
+      particlesRef.current.push({
+        x: w * 0.5 + (Math.random() - 0.5) * (w * 0.35),
+        y: h * 0.48 + (Math.random() - 0.5) * (h * 0.22),
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed - 1.2,
+        size: isButterfly ? 13 : Math.random() * 3.5 + 1.5,
+        alpha: 1,
+        decay: isButterfly ? 0.014 : 0.02,
+        type: isButterfly ? 'butterfly' : 'sparkle',
+        color: isButterfly ? '#F7D47C' : (i % 2 === 0 ? '#FFD700' : '#FFB6C1')
+      });
+    }
+  };
+
+  const handleOpenSurprise = () => {
+    sfx.playHeartPlup(true);
+    sfx.playPageTurn();
+    setSurpriseRevealed(true);
+    setShowFireworks(true);
+    if (audioRef.current && !reelOpenRef.current) {
+      audioPlayedOnceRef.current = true;
+      audioRef.current.volume = audioVolume;
+      audioRef.current.play()
+        .then(() => setIsPlayingAudio(true))
+        .catch(() => {});
+    }
+  };
+
+  const handleAudioEnded = () => {
+    if (reelOpenRef.current) {
+      setIsPlayingAudio(false);
+      return;
+    }
+    // Loop seamlessly through Praveen's Dual Voice Playlist (Tere Naam Ka Deewana <-> Tauba Yeh Saadagi)
+    let nextTrack = currentTrack;
+    if (currentTrack.id === 'praveen_tere_naam') {
+      nextTrack = PRAVEEN_DUAL_PLAYLIST[1];
+    } else if (currentTrack.id === 'praveen_tauba') {
+      nextTrack = PRAVEEN_DUAL_PLAYLIST[0];
+    }
+    setCurrentTrack(nextTrack);
+    setIsPlayingAudio(true);
+    if (audioRef.current) {
+      audioRef.current.src = nextTrack.src;
+      audioRef.current.volume = audioVolume;
+      audioRef.current.play().catch(() => setIsPlayingAudio(false));
+    }
+  };
+
   const goToNextPage = () => {
     if (currentPage >= SPREADS.length || isFlipping) return;
     sfx.playPageTurn();
+    triggerPageMagic();
     setIsFlipping(true);
     setTimeout(() => {
       setCurrentPage((prev) => prev + 1);
@@ -1233,6 +1335,7 @@ export default function ProjectAyeshaExperience() {
   const goToPrevPage = () => {
     if (currentPage <= 0 || isFlipping) return;
     sfx.playPageTurn();
+    triggerPageMagic();
     setIsFlipping(true);
     setTimeout(() => {
       setCurrentPage((prev) => prev - 1);
@@ -1243,6 +1346,7 @@ export default function ProjectAyeshaExperience() {
   const jumpToSpread = (index) => {
     if (index === currentPage || isFlipping) return;
     sfx.playPageTurn();
+    triggerPageMagic();
     setIsFlipping(true);
     setTocOpen(false);
     setTimeout(() => {
@@ -1324,19 +1428,80 @@ export default function ProjectAyeshaExperience() {
     );
   }
 
+  if (!surpriseRevealed) {
+    return (
+      <div className="ayesha-mystery-gate">
+        <audio
+          ref={audioRef}
+          src={currentTrack.src}
+          preload="auto"
+          onEnded={handleAudioEnded}
+        />
+        <div className="ayesha-candlelight-aura" aria-hidden="true" />
+        <div className="ayesha-mystery-card">
+          <div className="ayesha-mystery-gift-orb" aria-hidden="true">🎁</div>
+          <div
+            style={{
+              fontSize: '0.72rem',
+              letterSpacing: '0.24em',
+              textTransform: 'uppercase',
+              color: '#E5B558',
+              marginBottom: '10px',
+              fontWeight: 700
+            }}
+          >
+            ✨ Private Midnight Edition ✨
+          </div>
+          <h1
+            style={{
+              fontFamily: "'Cinzel', serif",
+              fontSize: '1.55rem',
+              color: '#FAF5EE',
+              margin: '0 0 12px',
+              lineHeight: 1.3
+            }}
+          >
+            Someone Left A Secret Surprise For You
+          </h1>
+          <p
+            style={{
+              fontSize: '0.92rem',
+              color: '#CBD5E1',
+              lineHeight: 1.65,
+              margin: 0
+            }}
+          >
+            Isme kuch bahut khaas yaadein, ek awaaz aur dil se likha hua paigaam chhupa hai...
+            sound on rakhein aur neeche tap karein.
+          </p>
+          <button
+            type="button"
+            className="ayesha-mystery-btn"
+            onClick={handleOpenSurprise}
+          >
+            ✨ Open Your Surprise ✨
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div 
       className="ayesha-book-universe"
       onTouchStart={handleTouchStart}
       onTouchEnd={handleTouchEnd}
     >
-      {/* Background Audio Player (Plays once, no loop clash) */}
+      {/* Background Audio Player (Continuous Dual-Song Loop, pauses for Reel) */}
       <audio 
         ref={audioRef} 
         src={currentTrack.src} 
         preload="auto"
-        onEnded={() => setIsPlayingAudio(false)}
+        onEnded={handleAudioEnded}
       />
+
+      {/* Mystical Golden Aura Sweep on Every Page Turn */}
+      {pageMagicActive && <div className="ayesha-mystical-aura" aria-hidden="true" />}
 
       {/* 1. Interactive Canvas Sparkle & Butterfly Trail */}
       <canvas ref={canvasRef} className="ayesha-glitter-canvas" />
@@ -1542,7 +1707,34 @@ export default function ProjectAyeshaExperience() {
             </div>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-              {/* Preset 0 (Default): Praveen's Own StarMaker Voice */}
+              {/* Preset 1 (Default): Tere Naam Ka Deewana — Praveen's Voice */}
+              <div 
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  padding: '12px 16px',
+                  borderRadius: '8px',
+                  background: currentTrack.id === 'praveen_tere_naam' ? 'rgba(229,181,88,0.28)' : 'rgba(255,255,255,0.04)',
+                  border: currentTrack.id === 'praveen_tere_naam' ? '1.5px solid #F7D47C' : '1px solid rgba(255,255,255,0.1)',
+                  cursor: 'pointer'
+                }}
+                onClick={() => {
+                  handleTrackSwitch(PRAVEEN_DUAL_PLAYLIST[0]);
+                  setMusicStudioOpen(false);
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                  <span style={{ fontSize: '1.4rem' }}>🎤</span>
+                  <div>
+                    <div style={{ color: '#F7D47C', fontWeight: 700, fontSize: '0.92rem' }}>Tere Naam Ka Deewana — Praveen&apos;s Voice (StarMaker)</div>
+                    <div style={{ color: 'rgba(255,255,255,0.65)', fontSize: '0.74rem' }}>Track 1 • Auto-loops into Tauba Yeh Saadagi</div>
+                  </div>
+                </div>
+                {currentTrack.id === 'praveen_tere_naam' && <span style={{ color: '#4ADE80', fontWeight: 800 }}>✓ Active</span>}
+              </div>
+
+              {/* Preset 2: Tauba Yeh Saadagi — Praveen's Voice */}
               <div 
                 style={{
                   display: 'flex',
@@ -1555,53 +1747,18 @@ export default function ProjectAyeshaExperience() {
                   cursor: 'pointer'
                 }}
                 onClick={() => {
-                  handleTrackSwitch({
-                    id: 'praveen_tauba',
-                    name: "Tauba Yeh Saadagi (Praveen's Voice)",
-                    src: '/ayesha/assets/praveen_tauba_yeh_saadagi.mp3'
-                  });
-                  setMusicStudioOpen(false);
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                  <span style={{ fontSize: '1.4rem' }}>🎤</span>
-                  <div>
-                    <div style={{ color: '#F7D47C', fontWeight: 700, fontSize: '0.92rem' }}>Tauba Yeh Saadagi — Praveen&apos;s Own Voice (StarMaker)</div>
-                    <div style={{ color: 'rgba(255,255,255,0.65)', fontSize: '0.74rem' }}>Specially Sung by Praveen for AMY • Default Love Anthem</div>
-                  </div>
-                </div>
-                {currentTrack.id === 'praveen_tauba' && <span style={{ color: '#4ADE80', fontWeight: 800 }}>✓ Active</span>}
-              </div>
-
-              {/* Preset 1: O Maahi Bollywood Romance */}
-              <div 
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  padding: '12px 16px',
-                  borderRadius: '8px',
-                  background: currentTrack.id === 'omahi' ? 'rgba(229,181,88,0.22)' : 'rgba(255,255,255,0.04)',
-                  border: currentTrack.id === 'omahi' ? '1.5px solid #E5B558' : '1px solid rgba(255,255,255,0.1)',
-                  cursor: 'pointer'
-                }}
-                onClick={() => {
-                  handleTrackSwitch({
-                    id: 'omahi',
-                    name: 'O Maahi - Pure Romantic Melody',
-                    src: '/ayesha/assets/omahi_romantic.mp3'
-                  });
+                  handleTrackSwitch(PRAVEEN_DUAL_PLAYLIST[1]);
                   setMusicStudioOpen(false);
                 }}
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
                   <span style={{ fontSize: '1.4rem' }}>💖</span>
                   <div>
-                    <div style={{ color: '#F7D47C', fontWeight: 700, fontSize: '0.92rem' }}>O Maahi - Pure Romantic Melody (Studio Master)</div>
-                    <div style={{ color: 'rgba(255,255,255,0.6)', fontSize: '0.74rem' }}>Soulful Bollywood Love Anthem (Arijit Singh) • High-Fidelity Vibrant Sound</div>
+                    <div style={{ color: '#F7D47C', fontWeight: 700, fontSize: '0.92rem' }}>Tauba Yeh Saadagi — Praveen&apos;s Voice (StarMaker)</div>
+                    <div style={{ color: 'rgba(255,255,255,0.65)', fontSize: '0.74rem' }}>Track 2 • Auto-loops back to Tere Naam Ka Deewana</div>
                   </div>
                 </div>
-                {currentTrack.id === 'omahi' && <span style={{ color: '#4ADE80', fontWeight: 800 }}>✓ Active</span>}
+                {currentTrack.id === 'praveen_tauba' && <span style={{ color: '#4ADE80', fontWeight: 800 }}>✓ Active</span>}
               </div>
 
               {/* Preset 2: Bansuri & Santoor */}
