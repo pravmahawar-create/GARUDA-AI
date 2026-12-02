@@ -57,4 +57,19 @@ for (const file of syntaxTargets) {
   }
 }
 
+// 4. Local-only check: Ensure no untracked source/data files exist in frontend/src that would break Vercel git clone
+if (fs.existsSync(path.join(ROOT, '.git')) && !process.env.VERCEL && !process.env.RENDER) {
+  try {
+    const untracked = execFileSync('git', ['ls-files', '--others', '--exclude-standard', 'frontend/src/'], {
+      cwd: ROOT,
+      encoding: 'utf8'
+    }).trim();
+    if (untracked) {
+      fail(`Untracked files in frontend/src/ will break Vercel/Render builds:\n${untracked}\nRun: git add frontend/src/`);
+    }
+  } catch (e) {
+    // ignore if git binary unavailable
+  }
+}
+
 console.log(`✔ [DEPLOY GUARDRAIL PASSED] JSON manifests, index.html, server.js & ${syntaxTargets.length - 1} api/*.js syntax verified.`);

@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 500" width="100%" height="100%">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0B132B"/>
+      <stop offset="50%" stop-color="#101A36"/>
+      <stop offset="100%" stop-color="#1C2541"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#D6A84F"/>
+      <stop offset="100%" stop-color="#F472B6"/>
+    </linearGradient>
+    <filter id="glow">
+      <feGaussianBlur stdDeviation="3" result="blur"/>
+      <feComposite in="SourceGraphic" in2="blur" operator="over"/>
+    </filter>
+  </defs>
+  <rect width="800" height="500" fill="url(#bg)" rx="16"/>
+  <rect x="2" y="2" width="796" height="496" fill="none" stroke="url(#gold)" stroke-width="1.5" stroke-dasharray="6,6" opacity="0.4" rx="14"/>
+  <circle cx="400" cy="200" r="48" fill="#101A36" stroke="#D6A84F" stroke-width="1.5"/>
+  <path d="M386 210 L400 186 L414 210 Z M395 204 L405 204" fill="none" stroke="#D6A84F" stroke-width="2" stroke-linecap="round"/>
+  <circle cx="400" cy="182" r="3" fill="#F472B6"/>
+  <text x="400" y="280" font-family="'Cinzel', 'Georgia', serif" font-size="20" fill="#FAF5EE" text-anchor="middle" font-weight="600" letter-spacing="1">AMYPJ Animation Archive</text>
+  <text x="400" y="315" font-family="'Plus Jakarta Sans', sans-serif" font-size="13" fill="#D6A84F" text-anchor="middle" letter-spacing="0.5" opacity="0.9">Original 2D/3D Cartoon Sketches & Video Clips • Pending Founder Placement</text>
+  <rect x="300" y="350" width="200" height="32" rx="16" fill="rgba(214,168,79,0.1)" stroke="#D6A84F" stroke-width="1"/>
+  <text x="400" y="371" font-family="'Plus Jakarta Sans', sans-serif" font-size="11" fill="#D6A84F" text-anchor="middle" font-weight="600" letter-spacing="1">STATUS: PENDING ORIGINAL</text>
+</svg>
