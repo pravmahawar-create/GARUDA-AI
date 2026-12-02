@@ -869,8 +869,12 @@ export default function ProjectAyeshaExperience() {
   const [catsModalOpen, setCatsModalOpen] = useState(false);
   const [loveLetterOpen, setLoveLetterOpen] = useState(false);
   const [reelOpen, setReelOpen] = useState(false);
+  const [activeReel, setActiveReel] = useState('real');
   const [showFireworks, setShowFireworks] = useState(true);
+  const [backToast, setBackToast] = useState(false);
   const [vaultFilter, setVaultFilter] = useState('all');
+  const lastBackPressRef = useRef(0);
+  const navStateRef = useRef({});
 
   useEffect(() => {
     if (!hasInviteAccess || !showFireworks) return;
@@ -878,16 +882,19 @@ export default function ProjectAyeshaExperience() {
     return () => clearTimeout(timer);
   }, [hasInviteAccess, showFireworks]);
 
-  // Audio State & Music Tracks
+  // Audio State & Music Tracks (Default: Praveen's Own StarMaker Voice)
   const [currentTrack, setCurrentTrack] = useState({
-    id: 'omahi',
-    name: 'O Maahi - Pure Romantic Melody',
-    src: '/ayesha/assets/omahi_romantic.mp3'
+    id: 'praveen_tauba',
+    name: "Tauba Yeh Saadagi (Praveen's Voice)",
+    src: '/ayesha/assets/praveen_tauba_yeh_saadagi.mp3'
   });
   const [isPlayingAudio, setIsPlayingAudio] = useState(false);
   const [audioVolume, setAudioVolume] = useState(0.6);
   const [musicStudioOpen, setMusicStudioOpen] = useState(false);
   const audioRef = useRef(null);
+  const audioPlayedOnceRef = useRef(false);
+  const reelOpenRef = useRef(false);
+  reelOpenRef.current = reelOpen;
 
   const canvasRef = useRef(null);
   const particlesRef = useRef([]);
@@ -921,10 +928,16 @@ export default function ProjectAyeshaExperience() {
     handleTrackSwitch(customTrack);
   };
 
-  // Auto-play audio on first interaction
+  // Auto-play audio on first interaction (strictly once, never over Birthday Reel)
   useEffect(() => {
-    const handleFirstUserInteraction = () => {
-      if (audioRef.current && !isPlayingAudio) {
+    const handleFirstUserInteraction = (e) => {
+      if (
+        audioRef.current &&
+        !audioPlayedOnceRef.current &&
+        !reelOpenRef.current &&
+        !e.target?.closest?.('[data-reel-trigger="true"]')
+      ) {
+        audioPlayedOnceRef.current = true;
         audioRef.current.volume = audioVolume;
         audioRef.current.play()
           .then(() => setIsPlayingAudio(true))
@@ -941,7 +954,7 @@ export default function ProjectAyeshaExperience() {
       window.removeEventListener('click', handleFirstUserInteraction);
       window.removeEventListener('touchstart', handleFirstUserInteraction);
     };
-  }, [audioVolume, isPlayingAudio]);
+  }, []);
 
   const toggleMusic = () => {
     if (!audioRef.current) return;
@@ -1101,6 +1114,72 @@ export default function ProjectAyeshaExperience() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [currentPage, isFlipping, selectedPhotoIndex]);
 
+  // Keep latest navigation/modal state in ref for hardware/browser Back button cascade
+  navStateRef.current = {
+    selectedPhotoIndex,
+    reelOpen,
+    loveLetterOpen,
+    vaultOpen,
+    tocOpen,
+    catsModalOpen,
+    musicStudioOpen,
+    showFireworks,
+    currentPage
+  };
+
+  // 3-Tier Mobile/Browser Back-Button Cascade (Never exit site on single Back press)
+  useEffect(() => {
+    if (!hasInviteAccess) return;
+    try {
+      if (!window.history.state?.ayeshaGuard) {
+        window.history.pushState({ ayeshaGuard: true }, '', window.location.href);
+      }
+    } catch {}
+
+    const handlePopState = () => {
+      const s = navStateRef.current;
+
+      // Tier 1: Close any open modal / lightbox / overlay first
+      if (s.selectedPhotoIndex !== null) {
+        setSelectedPhotoIndex(null);
+      } else if (s.reelOpen) {
+        setReelOpen(false);
+      } else if (s.loveLetterOpen) {
+        setLoveLetterOpen(false);
+      } else if (s.vaultOpen) {
+        setVaultOpen(false);
+      } else if (s.tocOpen) {
+        setTocOpen(false);
+      } else if (s.catsModalOpen) {
+        setCatsModalOpen(false);
+      } else if (s.musicStudioOpen) {
+        setMusicStudioOpen(false);
+      } else if (s.showFireworks) {
+        setShowFireworks(false);
+      } else if (s.currentPage > 0) {
+        // Tier 2: Inside book chapters -> step back 1 spread
+        sfx.playPageTurn();
+        setCurrentPage((prev) => Math.max(0, prev - 1));
+      } else {
+        // Tier 3: On Cover -> require double Back within 2.5s to leave
+        const now = Date.now();
+        if (now - lastBackPressRef.current < 2500) {
+          return; // Allow second Back press to exit naturally
+        }
+        lastBackPressRef.current = now;
+        setBackToast(true);
+        setTimeout(() => setBackToast(false), 2400);
+      }
+
+      try {
+        window.history.pushState({ ayeshaGuard: true }, '', window.location.href);
+      } catch {}
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, [hasInviteAccess]);
+
   // Touch Swipe Handlers for Book Navigation (Strict horizontal swipe only, ignored when modals open)
   const handleTouchStart = (e) => {
     if (tocOpen || vaultOpen || catsModalOpen || loveLetterOpen || reelOpen || showFireworks || selectedPhotoIndex !== null || musicStudioOpen) {
@@ -1251,12 +1330,12 @@ export default function ProjectAyeshaExperience() {
       onTouchStart={handleTouchStart}
       onTouchEnd={handleTouchEnd}
     >
-      {/* Background Audio Player */}
+      {/* Background Audio Player (Plays once, no loop clash) */}
       <audio 
         ref={audioRef} 
         src={currentTrack.src} 
-        loop 
         preload="auto"
+        onEnded={() => setIsPlayingAudio(false)}
       />
 
       {/* 1. Interactive Canvas Sparkle & Butterfly Trail */}
@@ -1300,10 +1379,12 @@ export default function ProjectAyeshaExperience() {
 
           {/* Birthday Memory Reel Button */}
           <button
+            data-reel-trigger="true"
             className="ayesha-music-btn"
             style={{ background: 'rgba(217, 38, 98, 0.25)', border: '1px solid #FF85B3', color: '#FFD6E6' }}
             onClick={() => {
-              if (audioRef.current && isPlayingAudio) {
+              audioPlayedOnceRef.current = true;
+              if (audioRef.current) {
                 audioRef.current.pause();
                 setIsPlayingAudio(false);
               }
@@ -1461,7 +1542,38 @@ export default function ProjectAyeshaExperience() {
             </div>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-              {/* Preset 1 (Default): O Maahi Bollywood Romance */}
+              {/* Preset 0 (Default): Praveen's Own StarMaker Voice */}
+              <div 
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  padding: '12px 16px',
+                  borderRadius: '8px',
+                  background: currentTrack.id === 'praveen_tauba' ? 'rgba(229,181,88,0.28)' : 'rgba(255,255,255,0.04)',
+                  border: currentTrack.id === 'praveen_tauba' ? '1.5px solid #F7D47C' : '1px solid rgba(255,255,255,0.1)',
+                  cursor: 'pointer'
+                }}
+                onClick={() => {
+                  handleTrackSwitch({
+                    id: 'praveen_tauba',
+                    name: "Tauba Yeh Saadagi (Praveen's Voice)",
+                    src: '/ayesha/assets/praveen_tauba_yeh_saadagi.mp3'
+                  });
+                  setMusicStudioOpen(false);
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                  <span style={{ fontSize: '1.4rem' }}>🎤</span>
+                  <div>
+                    <div style={{ color: '#F7D47C', fontWeight: 700, fontSize: '0.92rem' }}>Tauba Yeh Saadagi — Praveen&apos;s Own Voice (StarMaker)</div>
+                    <div style={{ color: 'rgba(255,255,255,0.65)', fontSize: '0.74rem' }}>Specially Sung by Praveen for AMY • Default Love Anthem</div>
+                  </div>
+                </div>
+                {currentTrack.id === 'praveen_tauba' && <span style={{ color: '#4ADE80', fontWeight: 800 }}>✓ Active</span>}
+              </div>
+
+              {/* Preset 1: O Maahi Bollywood Romance */}
               <div 
                 style={{
                   display: 'flex',
@@ -2448,14 +2560,72 @@ export default function ProjectAyeshaExperience() {
               ✕
             </button>
             <div className="ayesha-reel-title">🎬 AMY & Praveen — 3 Dec Birthday Reel 💖</div>
+            <div style={{ display: 'flex', gap: '8px', justifyContent: 'center', marginBottom: '10px', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="ayesha-music-btn"
+                style={{
+                  background: activeReel === 'real' ? 'rgba(229, 181, 88, 0.32)' : 'rgba(255,255,255,0.06)',
+                  borderColor: activeReel === 'real' ? '#F7D47C' : 'rgba(255,255,255,0.2)',
+                  color: activeReel === 'real' ? '#FFE699' : '#CBD5E1'
+                }}
+                onClick={() => setActiveReel('real')}
+              >
+                📸 Real Memories (My Voice)
+              </button>
+              <button
+                type="button"
+                className="ayesha-music-btn"
+                style={{
+                  background: activeReel === 'art' ? 'rgba(229, 181, 88, 0.32)' : 'rgba(255,255,255,0.06)',
+                  borderColor: activeReel === 'art' ? '#F7D47C' : 'rgba(255,255,255,0.2)',
+                  color: activeReel === 'art' ? '#FFE699' : '#CBD5E1'
+                }}
+                onClick={() => setActiveReel('art')}
+              >
+                🎨 Story Art Reel
+              </button>
+            </div>
             <video
-              src="/ayesha/assets/ayesha_birthday_reel.mp4"
+              key={activeReel}
+              src={activeReel === 'real' ? '/ayesha/assets/ayesha_real_memories_reel.mp4' : '/ayesha/assets/ayesha_birthday_reel.mp4'}
               controls
               autoPlay
               playsInline
+              onPlay={() => {
+                audioPlayedOnceRef.current = true;
+                if (audioRef.current) {
+                  audioRef.current.pause();
+                  setIsPlayingAudio(false);
+                }
+              }}
               className="ayesha-reel-video"
             />
           </div>
+        </div>
+      )}
+
+      {/* Calm 3-Tier Back-Button Toast */}
+      {backToast && (
+        <div
+          style={{
+            position: 'fixed',
+            bottom: '74px',
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 140,
+            background: 'rgba(10, 18, 38, 0.94)',
+            border: '1px solid rgba(247, 212, 124, 0.7)',
+            color: '#FFE699',
+            padding: '8px 18px',
+            borderRadius: '999px',
+            fontSize: '0.78rem',
+            fontWeight: 600,
+            whiteSpace: 'nowrap',
+            boxShadow: '0 8px 28px rgba(0, 0, 0, 0.75)'
+          }}
+        >
+          Sanctuary se bahar jaane ke liye dubara Back dabayein ❤️
         </div>
       )}
     </div>

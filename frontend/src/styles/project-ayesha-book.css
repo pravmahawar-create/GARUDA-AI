@@ -547,26 +547,24 @@
   }
   .ayesha-header-controls {
     width: 100%;
-    overflow-x: auto;
-    overscroll-behavior-x: contain;
-    touch-action: pan-x;
-    scrollbar-width: none;
-    -webkit-overflow-scrolling: touch;
-    gap: 8px;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    align-items: center;
+    gap: 6px;
+    overflow: visible;
     padding-bottom: 2px;
-  }
-  .ayesha-header-controls::-webkit-scrollbar {
-    display: none;
   }
   .ayesha-music-btn {
     flex-shrink: 0;
-    padding: 5px 11px;
-    font-size: 0.72rem;
+    padding: 4px 9px;
+    font-size: 0.66rem;
     white-space: nowrap;
+    border-radius: 14px;
   }
   .ayesha-bday-ribbon {
     flex-shrink: 0;
-    margin: 6px auto 2px;
+    margin: 6px auto 10px;
     padding: 4px 12px;
     font-size: 0.62rem;
     letter-spacing: 0.05em;
@@ -575,7 +573,7 @@
   .ayesha-book-stage {
     flex: 1;
     min-height: 0;
-    padding: 20px 10px 66px;
+    padding: 8px 10px 66px;
   }
   .ayesha-open-book {
     flex-direction: column;
