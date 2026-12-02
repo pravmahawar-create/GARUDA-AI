@@ -193,6 +193,138 @@ function RosePetalsShower() {
   );
 }
 
+function RoyalCanvasFireworks() {
+  const fwCanvasRef = useRef(null);
+
+  useEffect(() => {
+    const canvas = fwCanvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    let animId;
+
+    const resize = () => {
+      canvas.width = window.innerWidth;
+      canvas.height = window.innerHeight;
+    };
+    resize();
+    window.addEventListener('resize', resize);
+
+    const palettes = [
+      ['#FFE699', '#F7D47C', '#FFF8DC', '#FFB800'], // Royal Gold
+      ['#FF7AA8', '#FFD1E3', '#FF3B7F', '#FFE699'], // Rose Gold & Ruby
+      ['#FFF5CC', '#F59E0B', '#F472B6', '#FFFFFF']  // Diamond Champagne
+    ];
+
+    const rockets = [];
+    const sparks = [];
+
+    const launchRocket = () => {
+      const palette = palettes[Math.floor(Math.random() * palettes.length)];
+      rockets.push({
+        x: canvas.width * (0.15 + Math.random() * 0.7),
+        y: canvas.height + 10,
+        vx: (Math.random() - 0.5) * 2.4,
+        vy: -(8.5 + Math.random() * 4.5),
+        targetY: canvas.height * (0.14 + Math.random() * 0.34),
+        palette,
+        trail: []
+      });
+    };
+
+    const explode = (x, y, palette) => {
+      const count = 64;
+      for (let i = 0; i < count; i++) {
+        const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.16;
+        const speed = 1.6 + Math.random() * 5.2;
+        sparks.push({
+          x,
+          y,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed,
+          color: palette[Math.floor(Math.random() * palette.length)],
+          alpha: 1,
+          decay: 0.011 + Math.random() * 0.012,
+          size: 1.8 + Math.random() * 2.4,
+          twinkle: Math.random() > 0.45
+        });
+      }
+    };
+
+    // Launch an immediate celebratory salvo
+    launchRocket();
+    setTimeout(launchRocket, 240);
+    setTimeout(launchRocket, 520);
+    const launchTimer = setInterval(launchRocket, 620);
+
+    const tick = () => {
+      ctx.globalCompositeOperation = 'destination-out';
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.22)';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.globalCompositeOperation = 'lighter';
+
+      for (let i = rockets.length - 1; i >= 0; i--) {
+        const r = rockets[i];
+        r.trail.push({ x: r.x, y: r.y });
+        if (r.trail.length > 8) r.trail.shift();
+
+        r.x += r.vx;
+        r.y += r.vy;
+        r.vy += 0.08;
+
+        for (let t = 0; t < r.trail.length; t++) {
+          const pt = r.trail[t];
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, 2, 0, Math.PI * 2);
+          ctx.fillStyle = `rgba(255, 230, 153, ${(t + 1) / r.trail.length * 0.7})`;
+          ctx.fill();
+        }
+
+        if (r.y <= r.targetY || r.vy >= -0.5) {
+          explode(r.x, r.y, r.palette);
+          rockets.splice(i, 1);
+        }
+      }
+
+      for (let i = sparks.length - 1; i >= 0; i--) {
+        const s = sparks[i];
+        s.vx *= 0.965;
+        s.vy *= 0.965;
+        s.vy += 0.065; // gentle gravity
+        s.x += s.vx;
+        s.y += s.vy;
+        s.alpha -= s.decay;
+
+        if (s.alpha <= 0) {
+          sparks.splice(i, 1);
+          continue;
+        }
+
+        const flicker = s.twinkle ? 0.55 + Math.random() * 0.45 : 1;
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, s.alpha * flicker);
+        ctx.shadowBlur = 12;
+        ctx.shadowColor = s.color;
+        ctx.fillStyle = s.color;
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, s.size, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      animId = requestAnimationFrame(tick);
+    };
+    tick();
+
+    return () => {
+      clearInterval(launchTimer);
+      window.removeEventListener('resize', resize);
+      cancelAnimationFrame(animId);
+    };
+  }, []);
+
+  return <canvas ref={fwCanvasRef} className="ayesha-fw-canvas" aria-hidden="true" />;
+}
+
 function FloatingLoveHearts() {
   const [hearts, setHearts] = useState([]);
   const [bursts, setBursts] = useState([]);
@@ -736,7 +868,15 @@ export default function ProjectAyeshaExperience() {
   const [vaultOpen, setVaultOpen] = useState(false);
   const [catsModalOpen, setCatsModalOpen] = useState(false);
   const [loveLetterOpen, setLoveLetterOpen] = useState(false);
+  const [reelOpen, setReelOpen] = useState(false);
+  const [showFireworks, setShowFireworks] = useState(true);
   const [vaultFilter, setVaultFilter] = useState('all');
+
+  useEffect(() => {
+    if (!hasInviteAccess || !showFireworks) return;
+    const timer = setTimeout(() => setShowFireworks(false), 4500);
+    return () => clearTimeout(timer);
+  }, [hasInviteAccess, showFireworks]);
 
   // Audio State & Music Tracks
   const [currentTrack, setCurrentTrack] = useState({
@@ -1140,6 +1280,24 @@ export default function ProjectAyeshaExperience() {
           >
             <span>💌</span>
             <span>For AMY (3 Dec)</span>
+          </button>
+
+          {/* Birthday Memory Reel Button */}
+          <button
+            className="ayesha-music-btn"
+            style={{ background: 'rgba(217, 38, 98, 0.25)', border: '1px solid #FF85B3', color: '#FFD6E6' }}
+            onClick={() => {
+              if (audioRef.current && isPlayingAudio) {
+                audioRef.current.pause();
+                setIsPlayingAudio(false);
+              }
+              sfx.playHeartPlup(true);
+              setReelOpen(true);
+            }}
+            title="AMY & Praveen Birthday Memory Reel Dekhein"
+          >
+            <span>🎬</span>
+            <span>Birthday Reel</span>
           </button>
 
           {/* Master Photo Vault Button */}
@@ -2221,6 +2379,66 @@ export default function ProjectAyeshaExperience() {
                 Send 1 Crore Kisses 💖😘💋
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* 3 December Royal Golden Fireworks Welcome Overlay */}
+      {showFireworks && (
+        <div
+          className="ayesha-fireworks-overlay"
+          onClick={() => setShowFireworks(false)}
+        >
+          <RoyalCanvasFireworks />
+          <div
+            className="ayesha-fireworks-card"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="ayesha-fw-crown">👑✨🌹</div>
+            <h2 className="ayesha-fw-title">Happy Birthday, My AMY</h2>
+            <p className="ayesha-fw-sub">
+              3 December • Doll • Baby • Sonpari • Cutu ka Murabba 💖😘💋
+            </p>
+            <button
+              type="button"
+              className="ayesha-letter-kiss-btn"
+              onClick={() => {
+                sfx.playHeartPlup(true);
+                setShowFireworks(false);
+              }}
+            >
+              Kitaab Kholein 👑💖
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Birthday Memory Reel Video Modal */}
+      {reelOpen && (
+        <div
+          className="ayesha-love-letter-overlay"
+          onClick={() => setReelOpen(false)}
+        >
+          <div
+            className="ayesha-reel-modal-card"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              className="ayesha-letter-close"
+              onClick={() => setReelOpen(false)}
+              title="Band Karein"
+            >
+              ✕
+            </button>
+            <div className="ayesha-reel-title">🎬 AMY & Praveen — 3 Dec Birthday Reel 💖</div>
+            <video
+              src="/ayesha/assets/ayesha_birthday_reel.mp4"
+              controls
+              autoPlay
+              playsInline
+              className="ayesha-reel-video"
+            />
           </div>
         </div>
       )}

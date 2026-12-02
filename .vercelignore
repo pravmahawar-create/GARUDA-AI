@@ -26,3 +26,17 @@ robocopy_garuda.log
 eng.traineddata
 backend-node/
 api/founder-command.js
+
+# Phase 2B — Non-Runtime Archives, Raw Media & Audit Bundles
+PROJECT_AYESHA/
+GARUDA_FINTECH_CHATGPT_9PACK/
+GARUDA_FINTECH_DEMO_DELIVERY/
+GARUDA_FINTECH_FORENSIC_REPORT/
+GARUDA_FINTECH_INDEPENDENT_REVIEW/
+*.zip
+rudransh_reel_project/
+ayesha_audit/
+ayesha_founder_preview/
+ayesha_phase3b_audit/
+yespaisa_audit/
+war-room-forensic/
