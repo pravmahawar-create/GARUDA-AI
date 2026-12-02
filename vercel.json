@@ -3,6 +3,11 @@
   "outputDirectory": "frontend/dist",
   "framework": "vite",
   "cleanUrls": true,
+  "functions": {
+    "api/*.js": {
+      "excludeFiles": "{frontend/**,public/**,output/**,tests/**,scripts/**,data/backups/**,node_modules/puppeteer/**}"
+    }
+  },
   "headers": [
     {
       "source": "/(.*\\.html|/|/chat.*|/login.*|/app.*|/cybershield.*|/founder.*|/quant.*|/trading.*|/finance.*|/bot-verse.*|/pawan.*|/astra.*|/kids-play.*|/kids-app.*|/dost.*|/sahayak.*|/war-room.*|/constituency.*)",
