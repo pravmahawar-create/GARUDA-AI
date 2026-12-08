@@ -67,7 +67,6 @@
     "test:mother": "node --test-concurrency=1 scripts/mother/mother.js",
     "test:risk": "npm --prefix backend-node test",
     "test": "npm run test:mother && npm run test:risk",
-    "start": "node server.js",
     "dev": "concurrently \"npm start\" \"npm run dev:frontend\"",
     "dev:frontend": "vite --host 0.0.0.0",
     "dev:multibrain": "node scripts/dev-agent/run-multibrain.js",
@@ -120,7 +119,8 @@
     "bounty:discover": "node scripts/bounty-autonomous-daemon.js --discover --once",
     "boilerplate:package": "node scripts/package-boilerplate.js",
     "boilerplate:publish": "node scripts/publish-boilerplate-marketplaces.js",
-    "test:founder-intelligence": "node src/services/founderIntelligence/founderIntelligenceUnit.test.js && node src/services/founderIntelligence/founderIntelligenceGoldenEval.test.js && node src/services/founderIntelligence/founderIntelligenceSecurity.test.js"
+    "test:founder-intelligence": "node src/services/founderIntelligence/founderIntelligenceUnit.test.js && node src/services/founderIntelligence/founderIntelligenceGoldenEval.test.js && node src/services/founderIntelligence/founderIntelligenceSecurity.test.js",
+    "test:shield": "node --test src/services/gciDefenseConsentDualControl.test.js src/services/gciAttributionEngine.test.js src/services/gciDeceptionTakedown.test.js src/routes/gciDefenseRoutes.test.js src/services/gciShieldPowerUpgrades.test.js"
   },
   "repository": {
     "type": "git",
@@ -142,6 +142,7 @@
     "@huggingface/transformers": "^4.2.0",
     "@supabase/supabase-js": "^2.112.2",
     "@vitejs/plugin-react": "^5.1.0",
+    "@whiskeysockets/baileys": "^7.1.1",
     "concurrently": "^10.0.3",
     "cors": "^2.8.6",
     "dotenv": "^17.4.2",

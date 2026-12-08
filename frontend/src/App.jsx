@@ -50,6 +50,7 @@ const FounderQuantCommand = React.lazy(() => import("./pages/FounderQuantCommand
 const FounderIntelligence = React.lazy(() => import("./pages/FounderIntelligence"));
 const GarudaHealthApp = React.lazy(() => import("./pages/GarudaHealthApp"));
 const CyberShieldDashboard = React.lazy(() => import("./pages/CyberShieldDashboard"));
+const NationalThreatHUD = React.lazy(() => import("./pages/NationalThreatHUD"));
 const GarudaBilling = React.lazy(() => import("./pages/GarudaBilling"));
 const FintechGatewayDemo = React.lazy(() => import("./pages/FintechGatewayDemo"));
 const FintechMerchantPortal = React.lazy(() => import("./pages/FintechMerchantPortal"));
@@ -355,6 +356,7 @@ function AppRoutes() {
       <Route path="/garuda-aahar" element={<GarudaHealthApp />} />
       {/* GARUDA CyberShield™ — Sovereign Anti-Troll Defense Cockpit */}
       <Route path="/cybershield" element={<CyberShieldDashboard customer={customer} onLogout={handleLogout} />} />
+      <Route path="/defense-hud" element={<NationalThreatHUD />} />
       {/* GARUDA SOVEREIGN FINTECH — Multi-Rail Zero-Hold Switch */}
       <Route path="/fintech-gateway" element={<FintechGatewayDemo />} />
       <Route path="/gateway-demo" element={<FintechGatewayDemo />} />

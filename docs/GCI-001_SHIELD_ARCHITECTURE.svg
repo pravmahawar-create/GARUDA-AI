@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 700" font-family="Segoe UI,Arial,sans-serif">
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#d4af37"/></marker></defs>
+<rect width="1100" height="700" fill="#030712"/>
+<text x="550" y="38" fill="#d4af37" font-size="22" text-anchor="middle" font-weight="600">Garuda Shield: defense-only architecture (GCI-001 Phase 5)</text>
+<g fill="#0a0f18" stroke="#d4af37" stroke-opacity=".5">
+<rect x="30" y="80" width="250" height="330" rx="10"/><rect x="330" y="80" width="440" height="120" rx="10"/>
+<rect x="330" y="250" width="440" height="230" rx="10"/><rect x="820" y="80" width="250" height="330" rx="10"/>
+<rect x="330" y="530" width="440" height="130" rx="10"/></g>
+<g fill="#e5e7eb" font-size="14"><g fill="#d4af37" font-size="15" font-weight="600">
+<text x="46" y="106">Enrolled and consented assets only</text><text x="346" y="106">Command center (React HUD)</text>
+<text x="346" y="276">Defense core (Express, India-hosted or air-gapped)</text><text x="836" y="106">Governance</text><text x="346" y="556">Sovereign storage</text></g>
+<text x="46" y="140">Android field devices</text><text x="46" y="165" fill="#8b93a7" font-size="12">lockdown, link and APK shield</text>
+<text x="46" y="210">Servers and gateways</text><text x="46" y="235" fill="#8b93a7" font-size="12">isolate, forensic snapshot</text>
+<text x="46" y="280">Deception grid</text><text x="46" y="305" fill="#8b93a7" font-size="12">honeypots, canary tokens, decoys</text>
+<text x="46" y="360" fill="#34d399" font-size="12">Consent registry checked before every action.</text>
+<text x="46" y="380" fill="#34d399" font-size="12">No consent means never touched.</text>
+<text x="346" y="140">NationalThreatHUD: hold-to-engage, orders, assets, takedowns</text>
+<text x="346" y="165" fill="#8b93a7" font-size="12">Operator starts, Commander co-signs, Authority governs</text>
+<text x="346" y="310">DefenseModeService: consent gate, two-person rule, stand-down</text>
+<text x="346" y="345">AttributionEngine: IOC + MITRE ATT&amp;CK, cited score 0-100</text>
+<text x="346" y="380">DeceptionGridService: canary hits become incidents</text>
+<text x="346" y="415">TakedownAutomation: SHA-256 evidence pack, CERT-In draft</text>
+<text x="346" y="450" fill="#8b93a7" font-size="12">Fanout worker dispatches to enrolled assets (simulated until Phase 6)</text>
+<text x="836" y="140">Role chain</text><text x="836" y="165" fill="#8b93a7" font-size="12">Operator, Commander, Authority</text>
+<text x="836" y="205">Two-person rule</text><text x="836" y="230" fill="#8b93a7" font-size="12">national and sector orders</text>
+<text x="836" y="270">Compliance path</text><text x="836" y="295" fill="#8b93a7" font-size="12">CERT-In 6-hour report, NCIIPC,</text>
+<text x="836" y="315" fill="#8b93a7" font-size="12">ISO 27001, iDEX and DRDO</text>
+<text x="836" y="365" fill="#ef4444" font-size="12">Defensive only. No hack-back,</text><text x="836" y="385" fill="#ef4444" font-size="12">no surveillance of citizens.</text>
+<text x="346" y="595">Mongo: DefenseOrder, AssetEnrollment, AttributionProfile, TakedownCase</text>
+<text x="346" y="625">Hash-chained audit log: entryHash = SHA256(prev + event + payload + time + actor)</text></g>
+<g stroke="#d4af37" stroke-width="2" fill="none" marker-end="url(#a)">
+<path d="M550 200V250"/><path d="M330 330H282"/><path d="M280 180H330" />
+<path d="M550 480V530"/><path d="M770 150H820"/><path d="M820 330H772"/></g>
+</svg>

@@ -7,6 +7,53 @@
 const fs = require("fs");
 const path = require("path");
 
+/**
+ * Normalizes provider-specific token usage without ever fabricating or estimating counts.
+ */
+function normalizeUsage(rawUsage, provider, model) {
+  const base = {
+    inputTokens: null,
+    outputTokens: null,
+    totalTokens: null,
+    usageAvailable: false,
+    provider: String(provider || "unknown"),
+    model: String(model || "unknown")
+  };
+  if (!rawUsage || typeof rawUsage !== "object" || Array.isArray(rawUsage)) {
+    return base;
+  }
+
+  const pickNum = (...keys) => {
+    for (const k of keys) {
+      if (rawUsage[k] !== undefined && rawUsage[k] !== null && typeof rawUsage[k] !== "boolean") {
+        const n = Number(rawUsage[k]);
+        if (Number.isFinite(n) && n >= 0) return n;
+      }
+    }
+    return null;
+  };
+
+  const inputTokens = pickNum("promptTokenCount", "prompt_tokens", "input_tokens", "prompt_eval_count");
+  const outputTokens = pickNum("candidatesTokenCount", "completion_tokens", "output_tokens", "eval_count");
+  let totalTokens = pickNum("totalTokenCount", "total_tokens", "totalTokens");
+  if (totalTokens === null && inputTokens !== null && outputTokens !== null) {
+    totalTokens = inputTokens + outputTokens;
+  }
+
+  if (inputTokens === null && outputTokens === null && totalTokens === null) {
+    return base;
+  }
+
+  return {
+    inputTokens,
+    outputTokens,
+    totalTokens,
+    usageAvailable: true,
+    provider: String(provider || "unknown"),
+    model: String(model || "unknown")
+  };
+}
+
 const PROVIDERS = {
   GEMINI: "gemini",
   GROQ: "groq",
@@ -20,10 +67,10 @@ const PROVIDERS = {
 };
 
 const TASK_COMPLEXITY_ROUTING = {
-  ARCHITECTURAL_REASONING: ["groq", "gemini", "cerebras", "nvidia", "cloudflare", "anthropic", "openai", "ollama"],
-  CODE_GENERATION: ["gemini", "groq", "cerebras", "cloudflare", "nvidia", "anthropic", "openai", "ollama"],
-  FAST_HEURISTICS: ["groq", "cerebras", "cloudflare", "gemini", "nvidia", "ollama", "local_inference"],
-  ROUTINE_ROUTING: ["cloudflare", "gemini", "groq", "cerebras", "ollama", "local_inference"]
+  ARCHITECTURAL_REASONING: ["gemini", "groq", "cloudflare", "anthropic", "openai", "cerebras", "nvidia", "ollama"],
+  CODE_GENERATION: ["gemini", "groq", "cloudflare", "anthropic", "openai", "cerebras", "nvidia", "ollama"],
+  FAST_HEURISTICS: ["groq", "gemini", "cloudflare", "cerebras", "nvidia", "ollama", "local_inference"],
+  ROUTINE_ROUTING: ["gemini", "cloudflare", "groq", "cerebras", "ollama", "local_inference"]
 };
 
 const MODEL_TIERS = {
@@ -47,7 +94,7 @@ const MODEL_TIERS = {
   },
   cloudflare: {
     ARCHITECTURAL_REASONING: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
-    CODE_GENERATION: "@cf/meta/llama-3.1-8b-instruct",
+    CODE_GENERATION: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
     FAST_HEURISTICS: "@cf/meta/llama-3.1-8b-instruct",
     ROUTINE_ROUTING: "@cf/meta/llama-3.1-8b-instruct"
   },
@@ -289,6 +336,7 @@ class ModelRouter {
             model,
             content,
             tokensUsed,
+            usage: normalizeUsage(data?.usageMetadata, "gemini", model),
             costEstimateUSD: Number(((tokensUsed / 1_000_000) * 0.5).toFixed(6)),
             isMockFallback: false
           };
@@ -352,6 +400,7 @@ class ModelRouter {
             model,
             content,
             tokensUsed,
+            usage: normalizeUsage(data?.usage, "groq", model),
             costEstimateUSD: Number(((tokensUsed / 1_000_000) * 0.2).toFixed(6)),
             isMockFallback: false
           };
@@ -397,6 +446,7 @@ class ModelRouter {
             model,
             content,
             tokensUsed,
+            usage: normalizeUsage(data?.usage, "anthropic", model),
             costEstimateUSD: Number(((tokensUsed / 1_000_000) * 3.0).toFixed(6)),
             isMockFallback: false
           };
@@ -495,6 +545,7 @@ class ModelRouter {
             model,
             content,
             tokensUsed,
+            usage: normalizeUsage(data?.result?.usage, "cloudflare", model),
             costEstimateUSD: 0,
             isMockFallback: false
           };
@@ -580,6 +631,7 @@ class ModelRouter {
       model,
       content,
       tokensUsed,
+      usage: normalizeUsage(data?.usage, providerKey, model),
       costEstimateUSD: Number(((tokensUsed / 1_000_000) * costPerMillionUSD).toFixed(6)),
       isMockFallback: false
     };
@@ -672,6 +724,7 @@ class ModelRouter {
             this.callHistory.push(traceEntry);
             return {
               ...result,
+              usage: result.usage || normalizeUsage(null, result.provider || providerKey, result.model),
               latencyMs,
               routedProvider: providerKey,
               fallbackUsed
@@ -717,6 +770,7 @@ class ModelRouter {
       });
       return {
         ...localRes,
+        usage: localRes.usage || normalizeUsage(null, "local_inference", localRes.model),
         latencyMs: 0,
         routedProvider: "local_inference",
         fallbackUsed: true,
@@ -732,5 +786,6 @@ module.exports = {
   ModelRouter,
   PROVIDERS,
   TASK_COMPLEXITY_ROUTING,
-  MODEL_TIERS
+  MODEL_TIERS,
+  normalizeUsage
 };

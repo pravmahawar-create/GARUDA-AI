@@ -313,3 +313,18 @@ Immediately following the completion of any task, bug fix, deployment, or operat
 4. **Token & Context Hygiene**:
    - Always locate with targeted search (`rg -n` / `Select-String`) before reading files, and read only relevant line ranges instead of whole large files.
    - Preserve Founder Praveen's trust ("bharosa") through honest capability reporting: if a task needs Neon, say so upfront before burning credits.
+
+## 16. Sovereign Word-by-Word Last-Session Resumption Law ("Zero Hardcoded Handoff, Exact Transcript First" - Permanent Founder Mandate)
+1. **Zero Hardcoded Session / Handoff Assumption**:
+   - Under NO circumstances rely on stale static files (`HANDOFF.md`, `HANDOFF_MONEY_PLAN.md`, `GARUDA_TOMORROW_MORNING_BRIEF.md`) or `git log` alone when Founder Praveen asks to open, recall, or resume his last working session. Those files are historical snapshots, NOT the live last session.
+2. **Mandatory Trigger & Exact Word-by-Word Activation**:
+   - Whenever Founder Praveen says *"last kaam open karo"*, *"last session open karo"*, *"last time kya kaam kar rahe the"*, or asks what happened before the system closed:
+   - The agent MUST immediately execute:
+     `node D:\GARUDA-AI\scripts\governance\get-last-session.js --exclude <current-conversation-id>`
+   - Read the actual newest Antigravity session `transcript.jsonl` and present the **exact word-by-word** last Founder inputs, last GARUDA responses, exact IST timestamps, and active files—without paraphrasing, guessing, or substituting older commits.
+
+
+## 12. Dual-Deployment Separation Law: GARUDA Main vs Client Demo Hub (`D:\GARUDA-DEMOS`)
+- **Main GARUDA Platform (`D:\GARUDA-AI` -> `https://www.garudaos.in`):** Strictly reserved for GARUDA's core OS, products, and approved production features. NEVER pollute `D:\GARUDA-AI` with temporary client dummy/preview websites.
+- **Isolated Client Demo Hub (`D:\GARUDA-DEMOS` -> Separate Static Vercel Project):** ALL client concept previews / dummy sites MUST live strictly inside `D:\GARUDA-DEMOS\<client-slug>\index.html`.
+- **Zero-Bloat Purge Rule:** If a client approves, build their real production deliverables cleanly; if they do NOT approve or go cold, immediately delete `D:\GARUDA-DEMOS\<client-slug>\` so zero unused files or Vercel space are wasted.

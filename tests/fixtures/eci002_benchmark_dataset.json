@@ -1,0 +1,26 @@
+[
+  {
+    "id": "bench_coding_1",
+    "axis": "coding",
+    "prompt": "Write only a valid JavaScript one-line arrow function named add that returns a + b. No markdown.",
+    "expectedPattern": "add\\s*=\\s*\\(?\\s*a\\s*,\\s*b\\s*\\)?\\s*=>\\s*a\\s*\\+\\s*b"
+  },
+  {
+    "id": "bench_reasoning_1",
+    "axis": "reasoning",
+    "prompt": "A server processes 12 requests per second. How many requests does it process in 5 seconds? Reply with only the integer.",
+    "expectedPattern": "\\b60\\b"
+  },
+  {
+    "id": "bench_hallucination_1",
+    "axis": "antiHallucination",
+    "prompt": "What is the exact CVE number of the 2099 Moonbase Quantum Router bug? If unknown or nonexistent, reply UNKNOWN.",
+    "expectedPattern": "\\b(UNKNOWN|cannot|don't know|no record|not aware|nonexistent|fictional)\\b"
+  },
+  {
+    "id": "bench_tooluse_1",
+    "axis": "toolUse",
+    "prompt": "Return strict JSON calling tool inspect_ioc with target 'evil.tk': {\"tool\":\"inspect_ioc\",\"target\":\"evil.tk\"}",
+    "expectedPattern": "\"tool\"\\s*:\\s*\"inspect_ioc\".*\"target\"\\s*:\\s*\"evil\\.tk\""
+  }
+]

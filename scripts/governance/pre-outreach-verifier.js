@@ -131,4 +131,43 @@ if (require.main === module) {
   });
 }
 
-module.exports = { verifyDemoUrlLive, verifyLeadsBatch };
+const OUTAGE_CLAIM_RE = /\b(down|crash|crashed|offline|not opening|not working|band|broken)\b/i;
+
+/**
+ * Anti-False-Claim Guardrail:
+ * Blocks any outreach claiming a prospect's site is "down/crash/offline" unless
+ * BOTH bare https:// and https://www. fail to return HTTP 200-399.
+ */
+async function verifyTargetOutageClaim(domainOrUrl, messageText = "", fetchImpl = fetch) {
+  if (!OUTAGE_CLAIM_RE.test(String(messageText || ""))) {
+    return { valid: true, skipped: true, reason: "No outage claim detected in message." };
+  }
+  const raw = String(domainOrUrl || "").trim().replace(/^https?:\/\//i, "").split("/")[0];
+  if (!raw) {
+    return { valid: false, code: "ABORTED_UNVERIFIED_OUTAGE_CLAIM", reason: "Outage claimed but no target domain provided." };
+  }
+  const bare = raw.replace(/^www\./i, "");
+  const candidates = raw.startsWith("http")
+    ? [raw]
+    : [`https://${bare}`, `https://www.${bare}`];
+
+  for (const candidate of candidates) {
+    try {
+      const res = await fetchImpl(candidate, { method: "GET", redirect: "follow", cache: "no-store" });
+      if (res && res.status >= 200 && res.status < 400) {
+        return {
+          valid: false,
+          code: "ABORTED_UNVERIFIED_OUTAGE_CLAIM",
+          liveUrl: candidate,
+          status: res.status,
+          reason: `Target is LIVE (${candidate} returned HTTP ${res.status}); outage/crash claim is false and blocked.`
+        };
+      }
+    } catch (_) {
+      // Try next candidate
+    }
+  }
+  return { valid: true, verifiedDown: true, checked: candidates };
+}
+
+module.exports = { verifyDemoUrlLive, verifyLeadsBatch, verifyTargetOutageClaim };

@@ -169,6 +169,7 @@ app.use("/api/auth", (req, res) => require("../api/auth")(req, res));
 app.use("/api/customer", (req, res) => require("../api/customer")(req, res));
 // GARUDA CyberShield™ Sovereign Anti-Troll Defense & Forensic Evidence API
 app.use("/api/cybershield", require("./routes/cybershieldRoutes"));
+app.use("/api/gci/defense", require("./routes/gciDefenseRoutes"));
 // GARUDA Autonomous Revenue Hunter — Cloud Continuous Software Hunting & Outreach
 app.use("/api/revenue-hunter", require("./routes/revenueHunterRoutes"));
 // GARUDA Autonomous Social Content Operations & Peak-Time Intelligence Engine

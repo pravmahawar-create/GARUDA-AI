@@ -1,0 +1,13 @@
+# GARUDA-ECI-001 — Compatibility Matrix (9 Technologies)
+
+| # | Technology | Official Source / Repo | License & Commercial Use | OS Support (Win/Linux) | API / MCP / CLI | Free-Tier Limits | Security / Privacy Risk | Effort | Verdict |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| 1 | **OpenMontage** | `calesthio/OpenMontage` | **GNU AGPL-3.0** (copyleft on network SaaS) | Yes (Node + FFmpeg + Remotion) | CLI / Agentic Scripts | Free local path (FFmpeg, Remotion, Piper); paid video APIs optional | Medium (AGPL-3.0 if modified & hosted as SaaS) | Medium | **Optional Creative Adapter** |
+| 2 | **OmniRoute** | `omniroute.online` / GitHub | Open Source | Yes (Node/SQLite) | OpenAI API + MCP (stdio/SSE/HTTP) | Self-hosted free; uses own keys | **Low** (AES-256-GCM at rest, `127.0.0.1` bind, PII/SSRF guardrails) | Medium | **Selected Gateway Pilot** |
+| 3 | **9Router** | GitHub (`9Router` / `9RouterX`) | Open Source | Yes | OpenAI API + MCP plugins | Self-hosted free | **High Historical** (CVE-2026-46339 RCE, CVE-2026-62327 key leak, header spoof) | N/A | **Rejected (Do not compete with OmniRoute)** |
+| 4 | **Meetily AI** | `Zackriya-Solutions/meetily` | **MIT** (Community) / Commercial (Pro) | Yes | Community: local app; **Pro ($10/mo): MCP/CLI/Webhooks** | Community lacks diarization, auto-detect & MCP | Low (local Whisper/Parakeet) | Low | **Researched; Local Consent Adapter Built** |
+| 5 | **Freebuff** | `CodebuffAI/freebuff` | MIT (CLI) / Apache-2.0 (Repo) | Yes | CLI (`npm i -g freebuff`) | Free ad-supported model catalog | **High** (external ad-supported models; never share prod secrets) | Low | **Sandbox Dev-Only (Not in Runtime)** |
+| 6 | **Arena AI** | `lmarena.ai` / `arena.ai` | Platform ToS (prompts licensed for research) | Web only | Developer Preview API (restricted ToS) | Public web blind A/B | **High** (submitted prompts licensed to LMArena) | Low | **Reference Only; Local Engine Built** |
+| 7 | **Meta AI / Vibes** | `vibes.ai` / `api.meta.ai/v1` | Proprietary Consumer ToS | Web / Mobile | **No official Vibes API** (`api.meta.ai/v1` for Muse/SAM only) | Consumer app free | Medium (unofficial scrapers violate ToS) | N/A | **External Service Only** |
+| 8 | **Meta Voicebox** | Meta Research | **Unreleased / Restricted** | None (no weights) | None | N/A | N/A | N/A | **Unavailable; Use Kokoro-82M / Piper / Qwen3-TTS** |
+| 9 | **Palmier Pro** | `mcp.film` / GitHub | Proprietary macOS App | **macOS Apple Silicon ONLY** | Local HTTP MCP (`127.0.0.1:19789/mcp`) | macOS only | N/A | N/A | **INCOMPATIBLE_OS (`win32`/Linux)** |

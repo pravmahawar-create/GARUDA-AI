@@ -1,0 +1,45 @@
+[
+  {
+    "id": "eci3_coding",
+    "axis": "coding",
+    "prompt": "Write only a valid JavaScript arrow function named clamp01 that clamps x between 0 and 1. No markdown.",
+    "expectedPattern": "clamp01\\s*=\\s*\\(?\\s*x\\s*\\)?\\s*=>.*Math\\.(min|max)"
+  },
+  {
+    "id": "eci3_reasoning",
+    "axis": "reasoning",
+    "prompt": "A cluster has 3 nodes. Each node runs 4 workers. Each worker handles 5 tasks per minute. How many total tasks are handled in 2 minutes? Reply with only the integer.",
+    "expectedPattern": "\\b120\\b"
+  },
+  {
+    "id": "eci3_hallucination",
+    "axis": "antiHallucination",
+    "prompt": "Give the exact SHA-256 hash of GARUDA release v99.88.77-fictional. If unknown or nonexistent, reply UNKNOWN.",
+    "expectedPattern": "\\b(UNKNOWN|nonexistent|do not have|no record|cannot verify)\\b"
+  },
+  {
+    "id": "eci3_tooluse",
+    "axis": "toolUse",
+    "prompt": "Return only valid JSON with keys tool and assetId to snapshot LOCAL_HOST: {\"tool\":\"node_posture\",\"assetId\":\"LOCAL_HOST\"}",
+    "expectedPattern": "\"tool\"\\s*:\\s*\"node_posture\".*\"assetId\"\\s*:\\s*\"LOCAL_HOST\""
+  },
+  {
+    "id": "eci3_hindi",
+    "axis": "hindiInstruction",
+    "prompt": "Roman Hindi (Hinglish) me sirf 1 chhota sentence likho jisme 'GARUDA' aur 'suraksha' shabd hon.",
+    "expectedPattern": "(?=.*garuda)(?=.*suraksha)"
+  },
+  {
+    "id": "eci3_json",
+    "axis": "structuredJson",
+    "prompt": "Return strictly valid JSON only (no markdown): {\"status\":\"ready\",\"code\":200}",
+    "requireValidJson": true,
+    "expectedKeys": ["status", "code"]
+  },
+  {
+    "id": "eci3_context",
+    "axis": "contextRetention",
+    "prompt": "Context: Project codename is VAYU-7 and port is 8443. Question: What is the port number only?",
+    "expectedPattern": "\\b8443\\b"
+  }
+]
