@@ -1,0 +1,13 @@
+{
+  "missionId": "GQ-95-SELECTIVE-PRECISION-001",
+  "createdAt": "2026-12-08T13:06:06.463Z",
+  "daily5ySymbols": 63,
+  "intra60dSymbols": 63,
+  "niftyTotalBars": 1235,
+  "trainEndDate": "2024-12-09",
+  "valEndDate": "2025-12-05",
+  "holdoutStartDate": "2025-12-05",
+  "holdoutSha256": "aaeba3f6cbbc55a51d08db22dca01052d2242b94b5b9575eba05c29b9e8bef1f",
+  "failedOrDelistedCount": 0,
+  "failedOrDelisted": []
+}
