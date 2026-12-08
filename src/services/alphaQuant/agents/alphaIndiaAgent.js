@@ -12,6 +12,7 @@
 
 const { MarketRegime, MarketRegimeClassifier } = require('../strategies/marketRegimeClassifier');
 const { ConfidenceCalibrationEngine } = require('../math/confidenceCalibrationEngine');
+const { toMs, estimateRoundTripCost, analyzeMarketContext } = require('../math/signalIntelligenceFilter');
 
 class AlphaIndiaAgent {
   constructor(options = {}) {
@@ -31,7 +32,7 @@ class AlphaIndiaAgent {
    * With Opening Bell Whip Protection: Bullish entries allowed only after 10:15 IST.
    */
   isWithinEntrySession(timestamp, direction = 'BULLISH') {
-    const d = timestamp ? new Date(timestamp) : new Date();
+    const d = timestamp ? new Date(toMs(timestamp)) : new Date();
     // Convert to IST (UTC + 5:30)
     const istHours = (d.getUTCHours() + 5 + Math.floor((d.getUTCMinutes() + 30) / 60)) % 24;
     const istMinutes = (d.getUTCMinutes() + 30) % 60;
@@ -127,42 +128,37 @@ class AlphaIndiaAgent {
       };
     }
 
-    // 2. Volume Confirmation Filter (Prevent low-volume false breakouts)
-    let volSum = 0;
-    const lookbackVol = 20;
-    const startIdx = Math.max(0, lastIdx - lookbackVol);
-    for (let i = startIdx; i < lastIdx; i++) {
-      volSum += candles[i].volume || 0;
+    // 2. Full Technical, False-Breakout & Trigger Intelligence
+    const ctx = analyzeMarketContext(candles, {
+      adxThreshold: 24,
+      benchmarkTrend: options.benchmarkTrend || null
+    });
+    if (!ctx.valid) {
+      return { shouldTrade: false, agentId: this.id, code: 'INVALID_CONTEXT', reason: ctx.reason };
     }
-    const avgVol = (lastIdx - startIdx) > 0 ? (volSum / (lastIdx - startIdx)) : 1;
-    const currentVol = currentCandle.volume || 0;
-    const volumeRatio = avgVol > 0 ? (currentVol / avgVol) : 1.0;
+    if (ctx.adx < 24) {
+      return {
+        shouldTrade: false,
+        agentId: this.id,
+        code: 'WEAK_TREND_ADX_VETO',
+        reason: `ADX ${ctx.adx.toFixed(1)} < 24 — trend strength insufficient after costs.`
+      };
+    }
 
-    if (volumeRatio < 1.05 && options.bypassVolumeFilter !== true) {
+    // 3. Volume Confirmation Filter (Prevent low-volume false breakouts)
+    const volumeRatio = ctx.volumeRatio;
+    if (volumeRatio < 1.15 && options.bypassVolumeFilter !== true) {
       return {
         shouldTrade: false,
         agentId: this.id,
         code: 'LOW_VOLUME_FILTER',
-        reason: `Current volume (${currentVol}) is below required 1.05x average (${avgVol.toFixed(0)})`
+        reason: `Volume ${volumeRatio.toFixed(2)}x is below required 1.15x 20-bar average.`
       };
     }
 
-    // 3. Directional Momentum & Adaptive Target Calibration
     const price = currentCandle.close;
-    const atr = regimeContext.indicators.atr || (price * 0.01);
+    const atr = ctx.atr || regimeContext.indicators.atr || (price * 0.01);
     const stDir = regimeContext.superTrendDirection;
-    const score = options.score || this.productionThreshold;
-
-    // Confidence calibration check
-    const calibration = this.calibrationEngine.calibrateScore(score);
-    if (!calibration.isQualified) {
-      return {
-        shouldTrade: false,
-        agentId: this.id,
-        code: 'CONFIDENCE_BELOW_THRESHOLD',
-        reason: calibration.qualificationReason
-      };
-    }
 
     let direction = null;
     let action = null;
@@ -170,7 +166,6 @@ class AlphaIndiaAgent {
     if (regimeContext.regime === MarketRegime.TRENDING_BULLISH && stDir === 'BULLISH') {
       direction = 'BULLISH';
       action = 'BUY';
-      // Opening Bell Whip Filter for Bullish Longs evaluated against execution timestamp
       if (!this.isWithinEntrySession(execTimestamp, 'BULLISH') && options.bypassSessionCheck !== true) {
         return {
           shouldTrade: false,
@@ -179,11 +174,42 @@ class AlphaIndiaAgent {
           reason: 'Bullish entries restricted before 10:15 IST to avoid morning opening auction whips. Capital preserved.'
         };
       }
+      if (ctx.bullTrapRisk) {
+        return {
+          shouldTrade: false,
+          agentId: this.id,
+          code: 'FALSE_BREAKOUT_TRAP_VETO',
+          reason: `Bull trap risk detected (RSI ${ctx.rsi}, upperWick ${(ctx.upperWickRatio * 100).toFixed(0)}%, near resistance ₹${ctx.resistance20}).`
+        };
+      }
+      if (!ctx.hasBullTrigger && options.bypassTriggerCheck !== true) {
+        return {
+          shouldTrade: false,
+          agentId: this.id,
+          code: 'NO_FRESH_TRIGGER',
+          reason: 'No fresh SuperTrend/EMA/pullback trigger — avoiding mid-trend chasing.'
+        };
+      }
     } else if (regimeContext.regime === MarketRegime.TRENDING_BEARISH && stDir === 'BEARISH') {
       direction = 'BEARISH';
       action = 'SELL';
+      if (ctx.bearTrapRisk) {
+        return {
+          shouldTrade: false,
+          agentId: this.id,
+          code: 'FALSE_BREAKDOWN_TRAP_VETO',
+          reason: `Bear trap risk detected (RSI ${ctx.rsi}, lowerWick ${(ctx.lowerWickRatio * 100).toFixed(0)}%, near support ₹${ctx.support20}).`
+        };
+      }
+      if (!ctx.hasBearTrigger && options.bypassTriggerCheck !== true) {
+        return {
+          shouldTrade: false,
+          agentId: this.id,
+          code: 'NO_FRESH_TRIGGER',
+          reason: 'No fresh bearish breakdown/pullback trigger — avoiding overtrading.'
+        };
+      }
     } else if (regimeContext.regime === MarketRegime.VOLATILITY_EXPANSION) {
-      // Phase 3.4 Quarantine: NSE Breakout Volatility without pre-breakout contraction is quarantined
       return {
         shouldTrade: false,
         agentId: this.id,
@@ -198,12 +224,24 @@ class AlphaIndiaAgent {
       };
     }
 
-    // ADAPTIVE TARGET REMEDIATION:
-    // Bullish trends in sideways macro environments require early T1 profit lock (1.0x ATR)
-    // to prevent giving back profits on sluggish climbs!
-    const stopDistance = Number((atr * 1.25).toFixed(2));
-    const t1Distance = Number((atr * 1.00).toFixed(2));
-    const t2Distance = Number((atr * 2.50).toFixed(2));
+    // 4. Real Computed Confluence Score & Calibration Check (Zero hardcoded score fallback)
+    const computedEval = direction === 'BULLISH' ? ctx.bullEval : ctx.bearEval;
+    const score = typeof options.score === 'number' ? options.score : computedEval.score;
+    const calibration = this.calibrationEngine.calibrateScore(score);
+    if (!calibration.isQualified) {
+      return {
+        shouldTrade: false,
+        agentId: this.id,
+        code: 'CONFIDENCE_BELOW_THRESHOLD',
+        score,
+        reason: calibration.qualificationReason
+      };
+    }
+
+    // 5. Positive Expectancy R:R Geometry & Net Cost Gate
+    const stopDistance = Number((atr * 1.50).toFixed(2));
+    const t1Distance = Number((atr * 2.00).toFixed(2)); // 1.33:1 at T1
+    const t2Distance = Number((atr * 3.50).toFixed(2)); // 2.33:1 at T2
 
     const stopLoss = direction === 'BULLISH'
       ? Number((price - stopDistance).toFixed(2))
@@ -216,6 +254,18 @@ class AlphaIndiaAgent {
     const target2 = direction === 'BULLISH'
       ? Number((price + t2Distance).toFixed(2))
       : Number((price - t2Distance).toFixed(2));
+
+    const estQty = Math.max(1, Math.min(Math.floor((options.riskBudgetInr || 1000) / Math.max(0.01, stopDistance)), Math.floor(25000 / price)));
+    const estCost = estimateRoundTripCost({ entryPrice: price, exitPrice: target1, quantity: estQty, productType: 'MIS' });
+    const estT1Gross = t1Distance * estQty;
+    if (estT1Gross < estCost.totalCost * 2.5) {
+      return {
+        shouldTrade: false,
+        agentId: this.id,
+        code: 'NEGATIVE_NET_RR_AFTER_COSTS',
+        reason: `Expected T1 profit (₹${estT1Gross.toFixed(0)}) too small vs estimated charges+slippage (₹${estCost.totalCost}).`
+      };
+    }
 
     return {
       shouldTrade: true,
@@ -230,12 +280,24 @@ class AlphaIndiaAgent {
       target1,
       target2,
       riskPerShare: stopDistance,
+      estimatedCostInr: estCost.totalCost,
+      riskRewardT1: Number((t1Distance / stopDistance).toFixed(2)),
+      riskRewardT2: Number((t2Distance / stopDistance).toFixed(2)),
       regime: regimeContext.regime,
       score,
       calibratedProbability: calibration.calibratedProbability,
       volumeRatio: Number(volumeRatio.toFixed(2)),
+      indicators: {
+        adx: ctx.adx,
+        rsi: ctx.rsi,
+        vwap: ctx.vwap,
+        ema20: ctx.ema20,
+        support20: ctx.support20,
+        resistance20: ctx.resistance20
+      },
+      factors: computedEval.reasons,
       timestamp: currentCandle.timestamp,
-      rationale: `Adaptive ${direction} momentum with 1.0x ATR early T1 profit-lock and volume confirmation (${volumeRatio.toFixed(2)}x)`
+      rationale: `${direction} ${computedEval.reasons.slice(0, 2).join(' + ')} (ADX ${ctx.adx}, RSI ${ctx.rsi}, Vol ${volumeRatio.toFixed(2)}x)`
     };
   }
 }

@@ -12,6 +12,7 @@
 
 const { MarketRegime, MarketRegimeClassifier } = require('../strategies/marketRegimeClassifier');
 const { ConfidenceCalibrationEngine } = require('../math/confidenceCalibrationEngine');
+const { estimateRoundTripCost, analyzeMarketContext } = require('../math/signalIntelligenceFilter');
 
 class AlphaPositionalSwingAgent {
   constructor(options = {}) {
@@ -76,9 +77,50 @@ class AlphaPositionalSwingAgent {
       };
     }
 
+    // 3. Multi-Factor Technical, Volume & False-Breakout Filter
+    const ctx = analyzeMarketContext(dailyOr4hCandles, {
+      adxThreshold: 24,
+      benchmarkTrend: options.benchmarkTrend || null
+    });
+    if (!ctx.valid) {
+      return { shouldTrade: false, agentId: this.id, code: 'INVALID_CONTEXT', reason: ctx.reason };
+    }
+    if (ctx.adx < 24 || ctx.plusDI <= ctx.minusDI) {
+      return {
+        shouldTrade: false,
+        agentId: this.id,
+        code: 'WEAK_SWING_TREND_VETO',
+        reason: `Swing trend insufficient (ADX ${ctx.adx}, +DI ${ctx.plusDI} vs -DI ${ctx.minusDI}).`
+      };
+    }
+    if (ctx.bullTrapRisk) {
+      return {
+        shouldTrade: false,
+        agentId: this.id,
+        code: 'SWING_BULL_TRAP_VETO',
+        reason: `Swing trap/exhaustion risk (RSI ${ctx.rsi}, upperWick ${(ctx.upperWickRatio * 100).toFixed(0)}%, near resistance ₹${ctx.resistance20}).`
+      };
+    }
+    if (!ctx.hasBullTrigger && options.bypassTriggerCheck !== true) {
+      return {
+        shouldTrade: false,
+        agentId: this.id,
+        code: 'NO_FRESH_SWING_TRIGGER',
+        reason: 'No fresh swing pullback/breakout trigger — avoiding overextended entries.'
+      };
+    }
+    if (ctx.volumeRatio < 1.10 && options.bypassVolumeFilter !== true) {
+      return {
+        shouldTrade: false,
+        agentId: this.id,
+        code: 'LOW_VOLUME_SWING_FILTER',
+        reason: `Swing volume ${ctx.volumeRatio}x below 1.10x average.`
+      };
+    }
+
     const price = currentCandle.close;
-    const atr = regimeContext.indicators.atr || (price * 0.025);
-    const score = options.score || this.productionThreshold;
+    const atr = ctx.atr || regimeContext.indicators.atr || (price * 0.025);
+    const score = typeof options.score === 'number' ? options.score : ctx.bullEval.score;
 
     const calibration = this.calibrationEngine.calibrateScore(score);
     if (!calibration.isQualified) {
@@ -86,18 +128,31 @@ class AlphaPositionalSwingAgent {
         shouldTrade: false,
         agentId: this.id,
         code: 'CONFIDENCE_BELOW_THRESHOLD',
+        score,
         reason: calibration.qualificationReason
       };
     }
 
-    // Multi-Day Wide Stop & Swing Target (2.0x ATR Stop Loss, 3.0x ATR T1, 6.0x ATR T2)
-    const rawStopDistance = atr * 2.0;
-    const gapBuffer = price * this.gapRiskSlippagePercent;
+    // Multi-Day Wide Stop & Positive R:R Swing Target (1.8x ATR SL, 2.7x ATR T1 = 1.5:1, 4.8x ATR T2 = 2.67:1)
+    const rawStopDistance = Number((atr * 1.8).toFixed(2));
+    const gapBuffer = Number((price * this.gapRiskSlippagePercent).toFixed(2));
     const totalRiskPerShare = Number((rawStopDistance + gapBuffer).toFixed(2));
 
     const stopLoss = Number((price - rawStopDistance).toFixed(2));
-    const target1 = Number((price + (atr * 3.0)).toFixed(2));
-    const target2 = Number((price + (atr * 6.0)).toFixed(2));
+    const target1 = Number((price + (atr * 2.7)).toFixed(2));
+    const target2 = Number((price + (atr * 4.8)).toFixed(2));
+
+    const estQty = Math.max(1, Math.min(Math.floor((options.riskBudgetInr || 1000) / Math.max(0.01, totalRiskPerShare)), Math.floor(5000 / price) || 1));
+    const estCost = estimateRoundTripCost({ entryPrice: price, exitPrice: target1, quantity: estQty, productType: 'CNC_DELIVERY' });
+    const estT1Gross = (target1 - price) * estQty;
+    if (estT1Gross < estCost.totalCost * 2.5) {
+      return {
+        shouldTrade: false,
+        agentId: this.id,
+        code: 'NEGATIVE_NET_RR_AFTER_COSTS',
+        reason: `Expected swing T1 profit (₹${estT1Gross.toFixed(0)}) too small vs CNC charges+slippage (₹${estCost.totalCost}).`
+      };
+    }
 
     return {
       shouldTrade: true,
@@ -112,13 +167,26 @@ class AlphaPositionalSwingAgent {
       target1,
       target2,
       riskPerShare: totalRiskPerShare,
+      estimatedCostInr: estCost.totalCost,
+      riskRewardT1: Number(((target1 - price) / rawStopDistance).toFixed(2)),
+      riskRewardT2: Number(((target2 - price) / rawStopDistance).toFixed(2)),
       regime: regimeContext.regime,
       score,
       maxHoldingDays: 7,
       leverage: 1.0, // 100% Cash / CNC
       calibratedProbability: calibration.calibratedProbability,
+      volumeRatio: ctx.volumeRatio,
+      indicators: {
+        adx: ctx.adx,
+        rsi: ctx.rsi,
+        ema20: ctx.ema20,
+        ema50: ctx.ema50,
+        support20: ctx.support20,
+        resistance20: ctx.resistance20
+      },
+      factors: ctx.bullEval.reasons,
       timestamp: currentCandle.timestamp,
-      rationale: `Macro Daily ${regimeContext.regime} delivery swing with 1x cash allocation and 0.5% gap-risk buffer`
+      rationale: `Macro ${regimeContext.regime} CNC swing (${ctx.bullEval.reasons.slice(0, 2).join(' + ')}, 0.5% gap buffer)`
     };
   }
 }

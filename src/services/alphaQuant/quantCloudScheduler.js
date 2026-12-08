@@ -50,7 +50,7 @@ class QuantCloudScheduler {
       dateKey,
       isWeekday,
       timeFormatted,
-      isOpeningBellWindow: totalMinutesIST >= 555 && totalMinutesIST <= 575 // 09:15 AM to 09:35 AM IST
+      isOpeningBellWindow: totalMinutesIST >= 525 && totalMinutesIST <= 575 // 08:45 AM pre-market to 09:35 AM IST fallback
     };
   }
 

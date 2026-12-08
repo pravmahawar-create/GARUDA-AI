@@ -55,6 +55,10 @@ function detectCommand(message) {
   const rawText = String(message || "").trim();
   const text = rawText.toLowerCase();
 
+  if (/(^|\s)\/(plan|aaj|market|pulse|trading)\b|aaj (kya karna|market plan)|market (kya karna|plan batao)/i.test(text)) {
+    return { command: "market_plan", params: {} };
+  }
+
   if (/(^|\s)\/(help|commands|menu)\b|^help$/i.test(text)) {
     return { command: "help", params: {} };
   }
@@ -1167,6 +1171,12 @@ async function dispatchCommand(message, context = {}) {
       return handleCreative(params, mergedContext);
     case "insurance_pitch":
       return handleInsurancePitch(params);
+    case "market_plan": {
+      const { DailyMarketAdvisor } = require("./alphaQuant/dailyMarketAdvisor");
+      const advisor = new DailyMarketAdvisor();
+      const { message: planMessage } = await advisor.generateDailyPlan();
+      return { command: "market_plan", message: planMessage };
+    }
     default:
       return null;
   }

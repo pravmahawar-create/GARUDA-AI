@@ -29,7 +29,7 @@ const MULTI_CAP_UNIVERSE = [
   { symbol: 'SBIN.NS', name: 'State Bank of India', cap: 'Large', sector: 'Banking & Financials' },
   { symbol: 'BHARTIARTL.NS', name: 'Bharti Airtel', cap: 'Large', sector: 'Telecom' },
   { symbol: 'LT.NS', name: 'Larsen & Toubro', cap: 'Large', sector: 'Infra & Defense' },
-  { symbol: 'TATAMOTORS.NS', name: 'Tata Motors', cap: 'Large', sector: 'Auto & Mobility' },
+  { symbol: 'M&M.NS', name: 'Mahindra & Mahindra', cap: 'Large', sector: 'Auto & Mobility' },
   { symbol: 'SUNPHARMA.NS', name: 'Sun Pharma', cap: 'Large', sector: 'Pharma & Healthcare' },
   { symbol: 'TITAN.NS', name: 'Titan Company', cap: 'Large', sector: 'Consumer & Retail' },
   { symbol: 'MARUTI.NS', name: 'Maruti Suzuki', cap: 'Large', sector: 'Auto & Mobility' },
@@ -103,17 +103,11 @@ const MULTI_CAP_UNIVERSE = [
   { symbol: 'APOLLO.NS', name: 'Apollo Micro Systems', cap: 'Micro', sector: 'Infra & Defense' },
   { symbol: 'REFEX.NS', name: 'Refex Industries', cap: 'Micro', sector: 'Energy & Clean Power' },
   { symbol: 'EXICOM.NS', name: 'Exicom Tele-Systems', cap: 'Micro', sector: 'Auto & Mobility' },
-  { symbol: 'ORIENTGREEN.NS', name: 'Orient Green Power', cap: 'Micro', sector: 'Energy & Clean Power' },
   { symbol: 'ALOKINDS.NS', name: 'Alok Industries', cap: 'Micro', sector: 'Consumer & Retail' },
   { symbol: 'RUSHIL.NS', name: 'Rushil Decor', cap: 'Micro', sector: 'Infra & Defense' },
-  { symbol: 'WAAREE.NS', name: 'Waaree Renewable Technologies', cap: 'Micro', sector: 'Energy & Clean Power' },
 
   // ── 5. BSE-Listed Equities & Benchmark ──
-  { symbol: '^BSESN', name: 'BSE SENSEX Benchmark', cap: 'Index', sector: 'Benchmark Index' },
-  { symbol: '500003.BO', name: 'Aegis Logistics (BSE)', cap: 'Small', sector: 'Logistics' },
-  { symbol: '532540.BO', name: 'TCS (BSE)', cap: 'Large', sector: 'IT & Software' },
-  { symbol: '500325.BO', name: 'Reliance Industries (BSE)', cap: 'Large', sector: 'Energy & Power' },
-  { symbol: '500180.BO', name: 'HDFC Bank (BSE)', cap: 'Large', sector: 'Banking & Financials' }
+  { symbol: '^BSESN', name: 'BSE SENSEX Benchmark', cap: 'Index', sector: 'Benchmark Index' }
 ];
 
 class BroadMarketScanner {

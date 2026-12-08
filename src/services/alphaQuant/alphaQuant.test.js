@@ -253,11 +253,11 @@ test("6.1 TelegramQuantNotifier formats entry signals in Roman Hindi with exact 
   await notifier.notifySignalTriggered(signal, "^NSEI", "Nifty 50 Index", 25);
   notifier.sendMessage = originalSend;
 
-  assert(capturedText.includes("GARUDA Alpha-Quant: High-Conviction Signal"));
-  assert(capturedText.includes("Probability Score*: *85%*"));
-  assert(capturedText.includes("Strict Stop-Loss*: ₹92.5"));
-  assert(capturedText.includes("Target 2*: ₹155"));
-  assert(capturedText.includes("Virtual Entry*: ₹110.5"));
+  assert(capturedText.includes("GARUDA QUANT — INTRADAY UPDATE"));
+  assert(capturedText.includes("Stop-Loss: ₹92.5"));
+  assert(capturedText.includes("Target 2: ₹155"));
+  assert(capturedText.includes("Entry Trigger & Price: ₹110.5"));
+  assert(capturedText.includes("Kab Invalid Hoga"));
 });
 
 test("6.2 TelegramQuantNotifier formats daily closing dossier accurately", async () => {

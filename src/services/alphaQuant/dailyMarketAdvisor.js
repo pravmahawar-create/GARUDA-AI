@@ -1,0 +1,419 @@
+/**
+ * 🦅 GARUDA QUANT — DAILY HINDI/HINGLISH MARKET ADVISOR
+ * Mission GQ-ACCURACY-AND-DAILY-ADVISOR-001
+ *
+ * Generates a crystal-clear, jargon-free daily market plan in simple Hindi/Hinglish:
+ * "Bhaiya, aaj market mein kya karna hai aur kya nahi karna hai."
+ *
+ * Governance:
+ * - AQ-004 PAPER ONLY permanently enforced (zero live broker orders).
+ * - Uses genuine, timestamped market data with explicit VERIFIED / PARTIAL / UNKNOWN labels.
+ * - Never fabricates prices, signals, fills, or profit guarantees.
+ * - Tracks every signal & NO-TRADE decision in daily-advisor-history.jsonl.
+ */
+
+const fs = require('fs');
+const path = require('path');
+const { MarketDataFeed, BENCHMARK_SYMBOL } = require('./marketDataFeed');
+const { analyzeMarketContext, estimateRoundTripCost } = require('./math/signalIntelligenceFilter');
+const { AlphaIndiaAgent } = require('./agents/alphaIndiaAgent');
+const { AlphaPositionalSwingAgent } = require('./agents/alphaPositionalSwingAgent');
+
+const BANKNIFTY_SYMBOL = '^NSEBANK';
+const SP500_SYMBOL = '^GSPC';
+const GOLD_SYMBOL = 'GC=F';
+const USDINR_SYMBOL = 'USDINR=X';
+
+// Clean, high-liquidity NSE universe (verified Yahoo Finance tickers, zero 404s)
+const ADVISOR_STOCK_UNIVERSE = [
+  { symbol: 'RELIANCE.NS', name: 'Reliance Industries', sector: 'Energy' },
+  { symbol: 'HDFCBANK.NS', name: 'HDFC Bank', sector: 'Banking' },
+  { symbol: 'ICICIBANK.NS', name: 'ICICI Bank', sector: 'Banking' },
+  { symbol: 'SBIN.NS', name: 'SBI', sector: 'Banking' },
+  { symbol: 'AXISBANK.NS', name: 'Axis Bank', sector: 'Banking' },
+  { symbol: 'KOTAKBANK.NS', name: 'Kotak Mahindra Bank', sector: 'Banking' },
+  { symbol: 'BAJFINANCE.NS', name: 'Bajaj Finance', sector: 'Finance' },
+  { symbol: 'TCS.NS', name: 'TCS', sector: 'IT' },
+  { symbol: 'INFY.NS', name: 'Infosys', sector: 'IT' },
+  { symbol: 'LT.NS', name: 'Larsen & Toubro', sector: 'Infra' },
+  { symbol: 'BHARTIARTL.NS', name: 'Bharti Airtel', sector: 'Telecom' },
+  { symbol: 'SUNPHARMA.NS', name: 'Sun Pharma', sector: 'Pharma' },
+  { symbol: 'MARUTI.NS', name: 'Maruti Suzuki', sector: 'Auto' },
+  { symbol: 'M&M.NS', name: 'Mahindra & Mahindra', sector: 'Auto' },
+  { symbol: 'TITAN.NS', name: 'Titan', sector: 'Consumer' },
+  { symbol: 'ITC.NS', name: 'ITC', sector: 'Consumer' },
+  { symbol: 'TATASTEEL.NS', name: 'Tata Steel', sector: 'Metals' },
+  { symbol: 'ADANIPORTS.NS', name: 'Adani Ports', sector: 'Infra' }
+];
+
+const HISTORY_LOG_PATH = path.join(__dirname, '..', '..', '..', 'data', 'aq003v2', 'daily-advisor-history.jsonl');
+
+function formatIstDate(date = new Date()) {
+  const ist = new Date(date.getTime() + 330 * 60000);
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  const dd = String(ist.getUTCDate()).padStart(2, '0');
+  const mmm = months[ist.getUTCMonth()];
+  const yyyy = ist.getUTCFullYear();
+  const dayName = days[ist.getUTCDay()];
+  const hh = String(ist.getUTCHours()).padStart(2, '0');
+  const min = String(ist.getUTCMinutes()).padStart(2, '0');
+  return `${dd} ${mmm} ${yyyy} (${dayName}), ${hh}:${min} IST`;
+}
+
+function classifyMoodHindi(niftyCtx, vixVal) {
+  if (!niftyCtx || !niftyCtx.valid) {
+    return {
+      moodLine: 'Market data abhi poori tarah clear nahi hai — savdhani rakhein.',
+      trendBias: 'SIDEWAYS'
+    };
+  }
+  if (vixVal >= 20) {
+    return {
+      moodLine: `Market mein tez utar-chadhav (High Volatility, VIX ${vixVal}) hai — bada risk lena khatarnak hai.`,
+      trendBias: 'HIGH_VOLATILITY'
+    };
+  }
+  if (niftyCtx.adx < 22) {
+    return {
+      moodLine: 'Market abhi SIDEWAYS (ek range mein ghoom raha hai, ADX kamzor hai) — bina clear breakout ke fasne ka risk hai.',
+      trendBias: 'SIDEWAYS'
+    };
+  }
+  if (niftyCtx.superTrendDirection === 'BULLISH' && niftyCtx.plusDI > niftyCtx.minusDI) {
+    return {
+      moodLine: 'Market mein UPAR jaane (Bullish) ke signals hain — lekin sirf confirmation par hi kaam karein.',
+      trendBias: 'BULLISH'
+    };
+  }
+  if (niftyCtx.superTrendDirection === 'BEARISH' && niftyCtx.minusDI > niftyCtx.plusDI) {
+    return {
+      moodLine: 'Market mein NEECHE jaane (Bearish) ka dabav hai — jaldi kharidari karne se bachein.',
+      trendBias: 'BEARISH'
+    };
+  }
+  return {
+    moodLine: 'Market abhi mixed / sideways signals de raha hai — wait karna behtar hai.',
+    trendBias: 'SIDEWAYS'
+  };
+}
+
+class DailyMarketAdvisor {
+  constructor(options = {}) {
+    this.dataFeed = options.dataFeed || new MarketDataFeed();
+    this.indiaAgent = options.indiaAgent || new AlphaIndiaAgent({ productionThreshold: 76 });
+    this.swingAgent = options.swingAgent || new AlphaPositionalSwingAgent({ productionThreshold: 76 });
+    this.capitalInr = options.capitalInr || 100000;
+    this.maxRiskPerTradeInr = options.maxRiskPerTradeInr || 1000; // 1% strict RiskSentinel cap
+    this.universe = options.universe || ADVISOR_STOCK_UNIVERSE;
+  }
+
+  async _safeFetch(symbol, interval, range) {
+    try {
+      const candles = await this.dataFeed.fetchCandles(symbol, interval, range);
+      return Array.isArray(candles) ? candles : [];
+    } catch (e) {
+      return [];
+    }
+  }
+
+  async generateDailyPlan(options = {}) {
+    const now = options.now ? new Date(options.now) : new Date();
+    const dateStr = formatIstDate(now);
+
+    // 1. Fetch Index, VIX & Global Cues in parallel
+    const [nifty1h, bankNifty1h, vixData, sp500, gold, usdinr] = await Promise.all([
+      this._safeFetch(BENCHMARK_SYMBOL, '1h', '1mo'),
+      this._safeFetch(BANKNIFTY_SYMBOL, '1h', '1mo'),
+      this.dataFeed.fetchIndiaVix().catch(() => ({ vix: null, regime: 'UNKNOWN' })),
+      this._safeFetch(SP500_SYMBOL, '1d', '1mo'),
+      this._safeFetch(GOLD_SYMBOL, '1d', '1mo'),
+      this._safeFetch(USDINR_SYMBOL, '1d', '1mo')
+    ]);
+
+    const niftyCtx = nifty1h.length >= 30 ? analyzeMarketContext(nifty1h, { adxThreshold: 22 }) : { valid: false };
+    const bankCtx = bankNifty1h.length >= 30 ? analyzeMarketContext(bankNifty1h, { adxThreshold: 22 }) : { valid: false };
+
+    const vixVal = vixData && typeof vixData.vix === 'number' ? Number(vixData.vix.toFixed(2)) : null;
+    const moodInfo = classifyMoodHindi(niftyCtx, vixVal || 14);
+
+    // Data freshness check
+    let freshnessLabel = 'UNKNOWN';
+    let lastTickAgeMin = null;
+    if (niftyCtx.valid && niftyCtx.timestampMs) {
+      lastTickAgeMin = Math.round((now.getTime() - niftyCtx.timestampMs) / 60000);
+      freshnessLabel = lastTickAgeMin <= 90 ? 'VERIFIED' : 'PARTIAL';
+    } else if (nifty1h.length > 0 || bankNifty1h.length > 0) {
+      freshnessLabel = 'PARTIAL';
+    }
+
+    // Global cues summary
+    const spLast = sp500.length >= 2 ? ((sp500[sp500.length - 1].close - sp500[sp500.length - 2].close) / sp500[sp500.length - 2].close * 100).toFixed(2) : null;
+    const goldLast = gold.length >= 1 ? gold[gold.length - 1].close : null;
+    const usdInrLast = usdinr.length >= 1 ? usdinr[usdinr.length - 1].close : null;
+
+    // 2. Scan Stock Universe (Concurrency 6)
+    const buyOpportunities = [];
+    const sellOpportunities = [];
+    const watchlist = [];
+    const avoidList = [];
+
+    for (let i = 0; i < this.universe.length; i += 6) {
+      const batch = this.universe.slice(i, i + 6);
+      const results = await Promise.all(batch.map(async (item) => {
+        const candles = await this._safeFetch(item.symbol, '1h', '1mo');
+        if (!candles || candles.length < 35) return { item, status: 'NO_DATA' };
+
+        const ctx = analyzeMarketContext(candles, {
+          adxThreshold: 24,
+          benchmarkTrend: moodInfo.trendBias === 'BULLISH' || moodInfo.trendBias === 'BEARISH' ? moodInfo.trendBias : null
+        });
+        const sig = this.indiaAgent.evaluateSetup(item.symbol, candles, {
+          bypassSessionCheck: true,
+          benchmarkTrend: moodInfo.trendBias === 'BULLISH' || moodInfo.trendBias === 'BEARISH' ? moodInfo.trendBias : null,
+          riskBudgetInr: this.maxRiskPerTradeInr
+        });
+
+        return { item, candles, ctx, sig };
+      }));
+
+      for (const r of results) {
+        if (!r || r.status === 'NO_DATA' || !r.ctx || !r.ctx.valid) continue;
+
+        if (r.sig && r.sig.shouldTrade) {
+          const slDist = Math.abs(r.sig.price - r.sig.stopLoss);
+          const qty = Math.max(1, Math.min(
+            Math.floor(this.maxRiskPerTradeInr / Math.max(0.01, slDist)),
+            Math.floor((this.capitalInr * 0.25) / r.sig.price)
+          ));
+          const rupeeRisk = Math.round(qty * slDist + (r.sig.estimatedCostInr || 45));
+          const opp = {
+            symbol: r.item.symbol.replace('.NS', ''),
+            name: r.item.name,
+            sector: r.item.sector,
+            action: r.sig.action,
+            direction: r.sig.direction,
+            price: r.sig.price,
+            stopLoss: r.sig.stopLoss,
+            target1: r.sig.target1,
+            target2: r.sig.target2,
+            qty,
+            rupeeRisk,
+            score: r.sig.score,
+            riskReward: r.sig.riskRewardT1,
+            reasonSimple: r.sig.direction === 'BULLISH'
+              ? `Upar ka trend strong hai (ADX ${r.ctx.adx}), volume ${r.ctx.volumeRatio}x hai aur VWAP ke upar trade kar raha hai.`
+              : `Neeche ka dabav strong hai (ADX ${r.ctx.adx}), volume ${r.ctx.volumeRatio}x hai aur VWAP ke neeche hai.`
+          };
+          if (opp.action === 'BUY') buyOpportunities.push(opp);
+          else sellOpportunities.push(opp);
+        } else if (r.ctx.bullTrapRisk || r.ctx.bearTrapRisk) {
+          avoidList.push({
+            symbol: r.item.symbol.replace('.NS', ''),
+            name: r.item.name,
+            reason: r.ctx.bullTrapRisk
+              ? `False breakout / thakan ka risk (RSI ${r.ctx.rsi}, resistance ₹${r.ctx.resistance20} ke paas)`
+              : `False breakdown / bounce ka risk (RSI ${r.ctx.rsi}, support ₹${r.ctx.support20} ke paas)`
+          });
+        } else if (r.ctx.adx < 22) {
+          avoidList.push({
+            symbol: r.item.symbol.replace('.NS', ''),
+            name: r.item.name,
+            reason: `Sideways chop (ADX ${r.ctx.adx}) — yahan SL hit hone ka chance zyada hai`
+          });
+        } else if (Math.max(r.ctx.bullEval.score, r.ctx.bearEval.score) >= 62) {
+          watchlist.push({
+            symbol: r.item.symbol.replace('.NS', ''),
+            name: r.item.name,
+            price: r.ctx.price,
+            triggerLevel: r.ctx.superTrendDirection === 'BULLISH' ? r.ctx.resistance20 : r.ctx.support20,
+            bias: r.ctx.superTrendDirection
+          });
+        }
+      }
+    }
+
+    buyOpportunities.sort((a, b) => b.score - a.score);
+    sellOpportunities.sort((a, b) => b.score - a.score);
+
+    // 3. Final Decision: TRADE / WAIT / NO TRADE
+    let decision = 'NO_TRADE';
+    let decisionLine = '🔴 NO TRADE — Aaj capital protect karo.';
+    let summarySentence = 'Aaj aapko sirf market dekhna hai aur apna paisa bachana hai. Bina confirmation ke koi bhi trade bilkul nahi karna hai.';
+
+    if (freshnessLabel === 'UNKNOWN') {
+      decision = 'NO_TRADE';
+      decisionLine = '🔴 NO TRADE — Live market data unavailable, aaj capital protect karo.';
+      summarySentence = 'Aaj aapko data clear hone ka wait karna hai. Andaze se koi trade bilkul nahi karna hai.';
+    } else if (vixVal && vixVal >= 22) {
+      decision = 'NO_TRADE';
+      decisionLine = '🔴 NO TRADE — Volatility bahut zyada hai, aaj capital protect karo.';
+      summarySentence = 'Aaj aapko bazaar se door rehna hai aur capital safe rakhna hai. High volatility mein jaldbazi bilkul nahi karna hai.';
+    } else if (buyOpportunities.length > 0 || sellOpportunities.length > 0) {
+      decision = 'TRADE';
+      decisionLine = '🟢 TRADE — Valid opportunity available (strict stop-loss ke saath).';
+      const topPick = buyOpportunities[0] || sellOpportunities[0];
+      summarySentence = `Aaj aapko sirf ${topPick.name} (${topPick.action}) jaise clear setup par chhote risk (max ₹${topPick.rupeeRisk}) ke saath kaam karna hai. Sideways shares aur subah 10:15 se pehle jaldbazi mein entry bilkul nahi karna hai.`;
+    } else if (watchlist.length > 0 && moodInfo.trendBias !== 'SIDEWAYS') {
+      decision = 'WAIT';
+      decisionLine = '🟡 WAIT — Abhi confirmation ka wait karo.';
+      summarySentence = 'Aaj aapko watchlist ke levels tootne ka wait karna hai. Jab tak volume ke saath confirmation na aaye, entry bilkul nahi karna hai.';
+    }
+
+    const plan = {
+      dateStr,
+      freshnessLabel,
+      lastTickAgeMin,
+      decision,
+      decisionLine,
+      moodInfo,
+      nifty: niftyCtx.valid ? {
+        price: niftyCtx.price,
+        support: niftyCtx.support20,
+        resistance: niftyCtx.resistance20,
+        adx: niftyCtx.adx,
+        rsi: niftyCtx.rsi,
+        direction: niftyCtx.superTrendDirection
+      } : null,
+      bankNifty: bankCtx.valid ? {
+        price: bankCtx.price,
+        support: bankCtx.support20,
+        resistance: bankCtx.resistance20,
+        direction: bankCtx.superTrendDirection
+      } : null,
+      vixVal,
+      globalCues: { sp500Pct: spLast, goldUsd: goldLast, usdInr: usdInrLast },
+      buyOpportunities: buyOpportunities.slice(0, 2),
+      sellOpportunities: sellOpportunities.slice(0, 2),
+      watchlist: watchlist.slice(0, 3),
+      avoidList: avoidList.slice(0, 4),
+      summarySentence
+    };
+
+    const message = this.formatSimpleHindiMessage(plan);
+    this._logAdvisorHistory(plan);
+
+    return { plan, message };
+  }
+
+  formatSimpleHindiMessage(plan) {
+    const volText = plan.vixVal != null
+      ? (plan.vixVal < 13 ? `Kam (Low Volatility, VIX ${plan.vixVal})` : plan.vixVal <= 18 ? `Normal (VIX ${plan.vixVal})` : `Tez / High Risk (VIX ${plan.vixVal})`)
+      : 'Data check ho raha hai';
+
+    const niftyLine = plan.nifty
+      ? `• NIFTY 50: ₹${plan.nifty.price} (Support: ₹${plan.nifty.support} | Resistance: ₹${plan.nifty.resistance})`
+      : '• NIFTY 50: Live levels abhi unavailable';
+
+    const bankLine = plan.bankNifty
+      ? `• BANKNIFTY: ₹${plan.bankNifty.price} (Support: ₹${plan.bankNifty.support} | Resistance: ₹${plan.bankNifty.resistance})`
+      : '• BANKNIFTY: Live levels abhi unavailable';
+
+    const globalParts = [];
+    if (plan.globalCues.sp500Pct != null) globalParts.push(`US Market (S&P 500): ${Number(plan.globalCues.sp500Pct) >= 0 ? '+' : ''}${plan.globalCues.sp500Pct}%`);
+    if (plan.globalCues.goldUsd != null) globalParts.push(`Gold: $${plan.globalCues.goldUsd}`);
+    if (plan.globalCues.usdInr != null) globalParts.push(`USD/INR: ₹${plan.globalCues.usdInr}`);
+    const globalLine = globalParts.length > 0 ? `• Global Sanket: ${globalParts.join(' | ')}` : '';
+
+    let msg = `🦅 GARUDA QUANT — AAJ KA MARKET PLAN\n\n`;
+    msg += `📅 Date: ${plan.dateStr}\n`;
+    msg += `🔎 Data Status: ${plan.freshnessLabel} (Yahoo Finance NSE${plan.lastTickAgeMin != null ? `, ${plan.lastTickAgeMin}m purana` : ''})\n\n`;
+
+    msg += `1. Aaj market ka mood\n`;
+    msg += `• ${plan.moodInfo.moodLine}\n`;
+    msg += `${niftyLine}\n`;
+    msg += `${bankLine}\n`;
+    msg += `• Aaj Volatility: ${volText}\n`;
+    if (globalLine) msg += `${globalLine}\n`;
+    msg += `\n`;
+
+    msg += `2. Aaj kya karna hai?\n`;
+    if (plan.buyOpportunities.length === 0 && plan.sellOpportunities.length === 0) {
+      msg += `• BUY Opportunity: Abhi koi pakka BUY setup nahi hai.\n`;
+      msg += `• SELL Opportunity: Abhi koi pakka SELL setup nahi hai.\n`;
+    } else {
+      for (const op of plan.buyOpportunities) {
+        msg += `• BUY (Kharid): ${op.name} (${op.symbol})\n`;
+        msg += `  - Entry: ₹${op.price} ke aas-paas (10:15 AM ke baad confirmation par)\n`;
+        msg += `  - Stop-Loss: ₹${op.stopLoss} | Target: ₹${op.target1} (aur ₹${op.target2})\n`;
+        msg += `  - Quantity: ${op.qty} shares | Max Risk: ~₹${op.rupeeRisk}\n`;
+        msg += `  - Kyun: ${op.reasonSimple}\n`;
+      }
+      for (const op of plan.sellOpportunities) {
+        msg += `• SELL (Intraday): ${op.name} (${op.symbol})\n`;
+        msg += `  - Entry: ₹${op.price} ke neeche confirmation par\n`;
+        msg += `  - Stop-Loss: ₹${op.stopLoss} | Target: ₹${op.target1} (aur ₹${op.target2})\n`;
+        msg += `  - Quantity: ${op.qty} shares | Max Risk: ~₹${op.rupeeRisk}\n`;
+        msg += `  - Kyun: ${op.reasonSimple}\n`;
+      }
+    }
+
+    if (plan.watchlist.length > 0) {
+      const wlText = plan.watchlist.map(w => `${w.name} (₹${w.price}, level ₹${w.triggerLevel})`).join(', ');
+      msg += `• Watchlist (Nazar rakhein): ${wlText}\n`;
+    } else {
+      msg += `• Watchlist: Abhi koi clear watchlist share nahi hai.\n`;
+    }
+    msg += `\n`;
+
+    msg += `3. Aaj kya NAHI karna hai?\n`;
+    if (plan.avoidList.length > 0) {
+      for (const av of plan.avoidList) {
+        msg += `• ${av.name} se door rahein — ${av.reason}\n`;
+      }
+    } else {
+      msg += `• Sideways ya kam volume wale shares mein bilkul haath na daalein.\n`;
+    }
+    msg += `• Subah 9:15 se 10:15 ke beech jaldbazi mein BUY entry aur dopahar 2:45 ke baad koi naya intraday trade bilkul na lein.\n`;
+    msg += `• Bina Stop-Loss ke koi bhi position open na chhodein.\n\n`;
+
+    msg += `4. GARUDA ka final decision\n\n`;
+    msg += `${plan.decisionLine}\n\n`;
+
+    msg += `5. Simple instructions\n\n`;
+    msg += `"${plan.summarySentence}"\n\n`;
+
+    msg += `🛡️ AQ-004 Paper Advisory Only: Yeh sirf educational/paper plan hai, koi live broker order ya profit guarantee nahi hai.`;
+
+    return msg;
+  }
+
+  _logAdvisorHistory(plan) {
+    try {
+      const dir = path.dirname(HISTORY_LOG_PATH);
+      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+      const entry = {
+        timestamp: new Date().toISOString(),
+        dateStr: plan.dateStr,
+        freshnessLabel: plan.freshnessLabel,
+        decision: plan.decision,
+        mood: plan.moodInfo.trendBias,
+        niftyPrice: plan.nifty ? plan.nifty.price : null,
+        vix: plan.vixVal,
+        buyCount: plan.buyOpportunities.length,
+        sellCount: plan.sellOpportunities.length,
+        watchlistCount: plan.watchlist.length,
+        avoidCount: plan.avoidList.length,
+        picks: [...plan.buyOpportunities, ...plan.sellOpportunities].map(p => ({
+          symbol: p.symbol,
+          action: p.action,
+          price: p.price,
+          stopLoss: p.stopLoss,
+          target1: p.target1,
+          qty: p.qty,
+          rupeeRisk: p.rupeeRisk
+        }))
+      };
+      fs.appendFileSync(HISTORY_LOG_PATH, JSON.stringify(entry) + '\n', 'utf8');
+    } catch (e) {
+      // Best-effort audit logging
+    }
+  }
+}
+
+module.exports = {
+  DailyMarketAdvisor,
+  ADVISOR_STOCK_UNIVERSE,
+  formatIstDate,
+  classifyMoodHindi
+};

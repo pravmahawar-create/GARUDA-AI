@@ -10,6 +10,7 @@ class TelegramQuantNotifier {
   constructor() {
     this.botToken = process.env.TELEGRAM_BOT_TOKEN;
     this.chatId = process.env.TELEGRAM_FOUNDER_CHAT_ID;
+    this._recentAlerts = new Map(); // Deduplicates intraday decision changes (60m cooldown)
   }
 
   async sendMessage(text, useMarkdown = true) {
@@ -65,30 +66,50 @@ class TelegramQuantNotifier {
   }
 
   /**
-   * Alert for a high-probability trade signal (Score >= 75%)
+   * Alert for a high-probability trade signal (Simple Hindi + Full Risk/Invalidation Clarity)
    */
   async notifySignalTriggered(signal, symbol, symbolName, quantity) {
     const icon = signal.direction === 'BULLISH' ? '🟢' : '🔴';
-    const actionText = signal.action === 'BUY' ? 'VIRTUAL BUY (Kharid)' : 'VIRTUAL SELL (Bikri)';
+    const actionText = signal.action === 'BUY' ? 'BUY (Kharid)' : 'SELL (Intraday Bikri)';
+    const riskPerShare = Number(signal.riskPerShare || Math.abs(signal.price - signal.stopLoss) || 0).toFixed(2);
+    const totalRisk = Math.round(Number(riskPerShare) * (quantity || 1));
+    const holdingPeriod = signal.maxHoldingDays ? `${signal.maxHoldingDays} din (CNC Delivery)` : 'Intraday (aaj 3:15 PM se pehle exit)';
+    const whyText = Array.isArray(signal.factors) && signal.factors.length > 0
+      ? signal.factors.slice(0, 2).join(' + ')
+      : (signal.rationale || 'Trend, Volume aur VWAP confirmation');
+    const invalidation = signal.direction === 'BULLISH'
+      ? `Agar price ₹${signal.stopLoss} ke neeche close kare ya volume kamzor ho to trade invalid.`
+      : `Agar price ₹${signal.stopLoss} ke upar close kare ya buying volume aaye to trade invalid.`;
 
-    const msg = 
-`🦅 *GARUDA Alpha-Quant: High-Conviction Signal*
-${icon} *Action*: ${actionText} | ${symbolName} (\`${symbol}\`)
+    const msg =
+`🦅 GARUDA QUANT — INTRADAY UPDATE
+${icon} ${actionText}: ${symbolName} (${symbol})
 
-📊 *Probability Score*: *${signal.score}%* (Threshold: ≥75%)
-💰 *Virtual Entry*: ₹${signal.price} (Qty: ${quantity} shares)
-🛑 *Strict Stop-Loss*: ₹${signal.stopLoss} (Risk: ₹${signal.riskPerShare}/share)
-🎯 *Target 1*: ₹${signal.target1} (Trailing SL Trigger)
-🏁 *Target 2*: ₹${signal.target2} (Expected Gain: ₹${signal.rewardPerShare}/share)
-⚖️ *Risk-to-Reward*: \`${signal.riskRewardRatio}\`
+• Entry Trigger & Price: ₹${signal.price} (Confirmation par)
+• Stop-Loss: ₹${signal.stopLoss}
+• Target 1: ₹${signal.target1} | Target 2: ₹${signal.target2}
+• Quantity: ${quantity} shares | Approx Risk: ₹${totalRisk}
+• Holding Period: ${holdingPeriod}
+• Kyun Liya: ${whyText}
+• Kab Invalid Hoga: ${invalidation}
 
-🧠 *Kyun Liya*:
-• ${signal.factors[0] || 'Technical Confluence'}
-• ${signal.factors[1] || 'Volume & Momentum Confirmation'}
+🛡️ AQ-004 Paper Advisory Only: Koi live broker order nahi laga hai.`;
 
-🛡️ _Status: Virtual Paper-Trade Active. Real Capital 100% Protected._`;
+    return this.sendMessage(msg, false);
+  }
 
-    return this.sendMessage(msg);
+  /**
+   * Send intraday update ONLY when a meaningful decision changes (60m dedup per symbol+direction)
+   */
+  async notifyIntradayDecisionChange(signal, symbol, symbolName, quantity, cooldownMs = 60 * 60 * 1000) {
+    const key = `${symbol}:${signal.action || signal.direction}`;
+    const now = Date.now();
+    const lastSent = this._recentAlerts.get(key) || 0;
+    if (now - lastSent < cooldownMs) {
+      return { success: true, skipped: true, reason: 'DEDUP_NO_MEANINGFUL_CHANGE' };
+    }
+    this._recentAlerts.set(key, now);
+    return this.notifySignalTriggered(signal, symbol, symbolName, quantity);
   }
 
   /**
