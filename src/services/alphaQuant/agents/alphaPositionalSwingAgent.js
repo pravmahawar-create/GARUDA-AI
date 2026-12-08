@@ -56,6 +56,21 @@ class AlphaPositionalSwingAgent {
     const lastIdx = dailyOr4hCandles.length - 1;
     const currentCandle = dailyOr4hCandles[lastIdx];
 
+    // 0. Optional Macro Benchmark Regime Gate (NIFTY 50) — Capital Protection in Bear/Chop
+    if (Array.isArray(options.benchmarkCandles) && options.benchmarkCandles.length >= 35) {
+      const benchCtx = analyzeMarketContext(options.benchmarkCandles, { adxThreshold: 18 });
+      const benchBull = benchCtx.valid && benchCtx.ema20 && benchCtx.ema50 &&
+        benchCtx.price > benchCtx.ema20 && benchCtx.ema20 > benchCtx.ema50;
+      if (!benchBull) {
+        return {
+          shouldTrade: false,
+          agentId: this.id,
+          code: 'BENCHMARK_MACRO_VETO',
+          reason: 'NIFTY 50 macro trend is not bullish (EMA20 <= EMA50 or price <= EMA20). Capital protected.'
+        };
+      }
+    }
+
     // 1. Higher Timeframe Regime Classification
     const regimeContext = MarketRegimeClassifier.classify(dailyOr4hCandles);
     if (!regimeContext.canTrade || regimeContext.chopVetoActive) {

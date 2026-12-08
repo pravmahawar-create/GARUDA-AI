@@ -69,6 +69,12 @@ describe('🦅 GARUDA QUANT: Accuracy & Daily Hindi Advisor Suite', () => {
     const swing = new AlphaPositionalSwingAgent();
     const res = swing.evaluateSetup('TCS.NS', candles);
     assert.strictEqual(res.shouldTrade, false);
+
+    // Bearish NIFTY benchmark must veto long swing setups
+    const bearishNifty = makeTrendingCandles(60, 25000, -15, 50000);
+    const resVeto = swing.evaluateSetup('TCS.NS', makeTrendingCandles(60, 1500, 5, 20000), { benchmarkCandles: bearishNifty });
+    assert.strictEqual(resVeto.shouldTrade, false);
+    assert.strictEqual(resVeto.code, 'BENCHMARK_MACRO_VETO');
   });
 
   test('4. DailyMarketAdvisor produces simple Hindi plan with all mandatory sections', async () => {

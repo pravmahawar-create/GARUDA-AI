@@ -173,8 +173,13 @@ class DailyMarketAdvisor {
           benchmarkTrend: moodInfo.trendBias === 'BULLISH' || moodInfo.trendBias === 'BEARISH' ? moodInfo.trendBias : null,
           riskBudgetInr: this.maxRiskPerTradeInr
         });
+        const swingSig = (!sig || !sig.shouldTrade) ? this.swingAgent.evaluateSetup(item.symbol, candles, {
+          benchmarkCandles: nifty1h,
+          riskBudgetInr: this.maxRiskPerTradeInr
+        }) : null;
+        const chosenSig = (sig && sig.shouldTrade) ? sig : (swingSig && swingSig.shouldTrade ? swingSig : sig);
 
-        return { item, candles, ctx, sig };
+        return { item, candles, ctx, sig: chosenSig };
       }));
 
       for (const r of results) {
