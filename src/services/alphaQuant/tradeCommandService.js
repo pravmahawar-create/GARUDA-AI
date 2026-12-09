@@ -10,7 +10,13 @@
 const path = require('path');
 const crypto = require('crypto');
 const { MarketDataFeed, BENCHMARK_SYMBOL } = require('./marketDataFeed');
-const { ADVISOR_STOCK_UNIVERSE, MAX_STALE_MINUTES, getMarketSessionStatus } = require('./dailyMarketAdvisor');
+const {
+  ADVISOR_STOCK_UNIVERSE,
+  MAX_STALE_MINUTES,
+  getMarketSessionStatus,
+  computePreviousClosedDailyPivots,
+  resolveMaxLossFooter
+} = require('./dailyMarketAdvisor');
 const { evaluateSelectiveSetup, computeStrictRoundTripCost } = require('./math/selectivePrecisionEngine');
 const { toMs } = require('./math/signalIntelligenceFilter');
 const { appendHashChainedEntry } = require('./math/hashChainedLog');
@@ -75,12 +81,14 @@ async function evaluateTradeCommand(argText = '', options = {}) {
     });
   }
 
+  const maxLossFooter = await resolveMaxLossFooter(options);
+
   // 2. Session Gate (Pre-market / Weekend / Holiday / Post-market)
   if (sessionStatus.isPreMarket) {
     return logAndReturn({
       decision: 'WAIT',
       reason: 'PRE_MARKET_WAIT',
-      message: `🟡 WAIT — ${sessionStatus.label}. Abhi market khula nahi hai; 09:15 IST ke baad fresh data par /trade chalayein.\n\n🛡️ yeh paper hai`,
+      message: `🟡 Aaj ka faisla: WAIT — ${sessionStatus.label}. Abhi market khula nahi hai; 09:15 IST ke baad fresh data par /trade chalayein.\n🛡️ yeh paper hai\n${maxLossFooter}`,
       setup: null,
       humanConfirmRequired: false
     });
@@ -90,7 +98,7 @@ async function evaluateTradeCommand(argText = '', options = {}) {
     return logAndReturn({
       decision: 'NO_TRADE',
       reason: 'MARKET_CLOSED',
-      message: `🔴 NO_TRADE — ${sessionStatus.label}. Market band hai, naya trade allowed nahi hai.\n\n🛡️ yeh paper hai`,
+      message: `🔴 Aaj ka faisla: NO TRADE — ${sessionStatus.label}. Market band hai, naya trade allowed nahi hai.\n🛡️ yeh paper hai\n${maxLossFooter}`,
       setup: null,
       humanConfirmRequired: false
     });
@@ -104,12 +112,17 @@ async function evaluateTradeCommand(argText = '', options = {}) {
     niftyBars = [];
   }
 
+  const niftyPivots = computePreviousClosedDailyPivots(niftyBars, sessionStatus.dateKey);
+  const pivotLine = niftyPivots
+    ? `Upar rukawat: ${niftyPivots.R1}, ${niftyPivots.R2}, ${niftyPivots.R3}. Neeche sahara: ${niftyPivots.S1}, ${niftyPivots.S2}, ${niftyPivots.S3}.`
+    : 'Upar rukawat / Neeche sahara: pichhla closed bar unavailable.';
+
   const niftyAgeMin = getLastBarAgeMin(niftyBars, now);
   if (niftyAgeMin === null || niftyAgeMin > MAX_STALE_MINUTES) {
     return logAndReturn({
       decision: 'NO_TRADE',
       reason: `DATA_STALE_NIFTY (${niftyAgeMin ?? 'unavailable'}m)`,
-      message: `🔴 DATA STALE - NO TRADE\nNIFTY benchmark data ${MAX_STALE_MINUTES} min se purana/unavailable hai (${niftyAgeMin ?? 'N/A'}m). Default NO_TRADE.\n\n🛡️ yeh paper hai`,
+      message: `🔴 DATA STALE - NO TRADE\n${pivotLine}\nAaj ka faisla: NO TRADE — NIFTY data ${MAX_STALE_MINUTES} min se purana hai (${niftyAgeMin ?? 'N/A'}m).\n🛡️ yeh paper hai\n${maxLossFooter}`,
       setup: null,
       humanConfirmRequired: false
     });
@@ -167,7 +180,7 @@ async function evaluateTradeCommand(argText = '', options = {}) {
     return logAndReturn({
       decision: 'NO_TRADE',
       reason: `DATA_STALE_INSTRUMENT (${lastStaleInfo})`,
-      message: `🔴 DATA STALE - NO TRADE\n${lastStaleInfo} ka data ${MAX_STALE_MINUTES} min se purana/unavailable hai. Default NO_TRADE.\n\n🛡️ yeh paper hai`,
+      message: `🔴 DATA STALE - NO TRADE\n${pivotLine}\nAaj ka faisla: NO TRADE — ${lastStaleInfo} ka data ${MAX_STALE_MINUTES} min se purana hai.\n🛡️ yeh paper hai\n${maxLossFooter}`,
       setup: null,
       humanConfirmRequired: false
     });
@@ -177,7 +190,7 @@ async function evaluateTradeCommand(argText = '', options = {}) {
     return logAndReturn({
       decision: 'NO_TRADE',
       reason: 'NO_VETO_PASSED_SETUP',
-      message: `🔴 NO_TRADE — Aaj 7-veto stack aur regime filter par koi valid stock swing setup pass nahi hua. Capital safe rakhein.\n\n🛡️ yeh paper hai`,
+      message: `🔴 ${pivotLine}\nAaj ka faisla: NO TRADE — Aaj koi clean stock setup pass nahi hua. Paisa safe rakhein.\n🛡️ yeh paper hai\n${maxLossFooter}`,
       setup: null,
       humanConfirmRequired: false
     });
@@ -189,15 +202,13 @@ async function evaluateTradeCommand(argText = '', options = {}) {
 
   const msg =
     `🟢 PAPER SETUP (HUMAN-CONFIRM REQUIRED)\n` +
-    `• Instrument: ${best.instrument} (${best.action})\n` +
-    `• Entry: ₹${best.entry}\n` +
-    `• SL: ₹${best.stopLoss}\n` +
-    `• Target: ₹${best.target}\n` +
-    `• Max Loss (with costs): ₹${best.maxLossInr}\n` +
-    `• Size: ${best.size} shares\n` +
-    `• Reason: ${best.reason}\n` +
-    `• Confirm Token: ${confirmToken}\n\n` +
-    `🏷️ yeh paper hai (AQ-004 Paper + Human-Confirm Only — koi live broker order nahi laga).`;
+    `${pivotLine}\n` +
+    `Aaj ka faisla: TRADE — ${best.instrument} (${best.action})\n` +
+    `• Entry: ₹${best.entry} | SL: ₹${best.stopLoss} | Target: ₹${best.target}\n` +
+    `• Size: ${best.size} shares | Trade Max Loss: ₹${best.maxLossInr}\n` +
+    `• Confirm Token: ${confirmToken}\n` +
+    `🏷️ yeh paper hai (AQ-004 Paper + Human-Confirm Only).\n` +
+    `${maxLossFooter}`;
 
   return logAndReturn({
     decision: 'TRADE',

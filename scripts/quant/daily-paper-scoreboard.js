@@ -10,6 +10,7 @@ const path = require('path');
 const { MarketDataFeed, BENCHMARK_SYMBOL } = require('../../src/services/alphaQuant/marketDataFeed');
 const { readOpenPaperSignals, readPendingPaperSignals } = require('../../src/services/alphaQuant/paperScanScheduler');
 const { readMissedRuns, DEFAULT_MISSED_LOG } = require('./check-missed-runs');
+const { loadFrozenCaps, DEFAULT_KILL_SWITCH_PATH } = require('../../src/services/alphaQuant/execution/hardRiskCaps');
 
 const DEFAULT_FWD_LOG = path.join(__dirname, '..', '..', 'data', 'aq003v2', 'gq-expectancy-forward-paper.jsonl');
 
@@ -116,12 +117,30 @@ async function buildScoreboard(options = {}) {
     }
   }
 
+  const caps = loadFrozenCaps();
+  const dailyLossLimitInr = caps.maxLossPerDayInr;
+  const todayClosedLossInr = Number(Math.abs(
+    todayClosed.filter(t => Number(t.netPnl || 0) < 0).reduce((s, t) => s + Number(t.netPnl || 0), 0)
+  ).toFixed(2));
+  let killSwitchEngaged = false;
+  const ksPath = options.killSwitchPath || DEFAULT_KILL_SWITCH_PATH;
+  if (ksPath && fs.existsSync(ksPath)) {
+    try {
+      killSwitchEngaged = JSON.parse(fs.readFileSync(ksPath, 'utf8'))?.engaged === true;
+    } catch {
+      killSwitchEngaged = true;
+    }
+  }
+  const dailyLimitHit = todayClosedLossInr >= dailyLossLimitInr || killSwitchEngaged;
+
   const message = [
     `📊 [PAPER ONLY] GARUDA QUANT DAILY SCOREBOARD (${todayIst})`,
     `• Aaj ke naye signals (opened): ${todayOpened.length} | Pending (t+1 open): ${pendingCount}`,
     `• Abhi open signals: ${openCount}`,
     `• Closed trades: ${nClosed}/60`,
     `• Missed days: ${missedDays}`,
+    `• Aaj ka nuksan limit: Rs ${dailyLossLimitInr} (Aaj ka nuksan: Rs ${todayClosedLossInr})`,
+    ...(dailyLimitHit ? ['🛑 aaj ke liye bas, kal dekhenge'] : []),
     `• Running Performance: ${statsLine}`,
     `• Strategy P&L/100k: ${stratPnlOver100kPct}% | Max DD: ${stratMaxDdPct}%`,
     `• Same-Period NIFTY Buy & Hold: ${niftyText} | Max DD: ${niftyMaxDdText}`,
@@ -136,6 +155,9 @@ async function buildScoreboard(options = {}) {
     pendingCount,
     closedCount: nClosed,
     missedDays,
+    dailyLossLimitInr,
+    todayClosedLossInr,
+    dailyLimitHit,
     shouldSend,
     isFriday,
     statsLine,

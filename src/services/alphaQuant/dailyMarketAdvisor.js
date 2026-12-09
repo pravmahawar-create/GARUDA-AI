@@ -49,6 +49,52 @@ const ADVISOR_STOCK_UNIVERSE = [
 const HISTORY_LOG_PATH = path.join(__dirname, '..', '..', '..', 'data', 'aq003v2', 'daily-advisor-history.jsonl');
 const MAX_STALE_MINUTES = 10;
 
+function toIstDateKey(tsSec) {
+  return new Date((tsSec + 330 * 60) * 1000).toISOString().slice(0, 10);
+}
+
+function computePreviousClosedDailyPivots(bars = [], todayIstDateKey) {
+  if (!Array.isArray(bars) || bars.length === 0) return null;
+  const closed = bars.filter(b => b && Number.isFinite(b.timestamp) && toIstDateKey(b.timestamp) < todayIstDateKey);
+  if (closed.length === 0) return null;
+
+  const prevDate = toIstDateKey(closed[closed.length - 1].timestamp);
+  const prevDayBars = closed.filter(b => toIstDateKey(b.timestamp) === prevDate);
+  const high = Math.max(...prevDayBars.map(b => b.high));
+  const low = Math.min(...prevDayBars.map(b => b.low));
+  const close = prevDayBars[prevDayBars.length - 1].close;
+  const p = (high + low + close) / 3;
+
+  return {
+    dateKey: prevDate,
+    P: Number(p.toFixed(2)),
+    R1: Number((2 * p - low).toFixed(2)),
+    R2: Number((p + (high - low)).toFixed(2)),
+    R3: Number((high + 2 * (p - low)).toFixed(2)),
+    S1: Number((2 * p - high).toFixed(2)),
+    S2: Number((p - (high - low)).toFixed(2)),
+    S3: Number((low - 2 * (high - p)).toFixed(2))
+  };
+}
+
+async function resolveMaxLossFooter(options = {}) {
+  try {
+    if (options.broker && typeof options.broker.getFunds === 'function') {
+      const funds = await options.broker.getFunds();
+      const bal = Number(funds?.availableBalance);
+      if (Number.isFinite(bal) && bal > 0) {
+        const { loadFrozenCaps } = require('./execution/hardRiskCaps');
+        const caps = loadFrozenCaps();
+        const effective = Math.min(caps.maxLossPerDayInr, bal * 0.01);
+        return `Aaj ka max nuksan: Rs ${Number(effective.toFixed(2))}`;
+      }
+    }
+  } catch {
+    // fallback to paper mode label
+  }
+  return 'Aaj ka max nuksan: limit: paper mode';
+}
+
 const HOLIDAYS_CONFIG_PATH = path.join(__dirname, '..', '..', 'config', 'nseHolidays.json');
 
 function loadNseHolidays(configPath = HOLIDAYS_CONFIG_PATH) {
@@ -366,15 +412,19 @@ class DailyMarketAdvisor {
       resistance: niftyCtx.resistance20,
       adx: niftyCtx.adx,
       rsi: niftyCtx.rsi,
-      direction: niftyCtx.superTrendDirection
-    } : null;
+      direction: niftyCtx.superTrendDirection,
+      pivots: computePreviousClosedDailyPivots(nifty1h, sessionStatus.dateKey)
+    } : { pivots: computePreviousClosedDailyPivots(nifty1h, sessionStatus.dateKey) };
 
     const bankNiftyLevel = bankCtx.valid ? {
       price: bankCtx.price,
       support: bankCtx.support20,
       resistance: bankCtx.resistance20,
-      direction: bankCtx.superTrendDirection
-    } : null;
+      direction: bankCtx.superTrendDirection,
+      pivots: computePreviousClosedDailyPivots(bankNifty1h, sessionStatus.dateKey)
+    } : { pivots: computePreviousClosedDailyPivots(bankNifty1h, sessionStatus.dateKey) };
+
+    const maxLossFooter = await resolveMaxLossFooter(options);
 
     const plan = {
       dateStr,
@@ -388,6 +438,7 @@ class DailyMarketAdvisor {
       },
       decision,
       decisionLine,
+      maxLossFooter,
       moodInfo,
       nifty: niftyLevel,
       bankNifty: bankNiftyLevel,
@@ -411,13 +462,19 @@ class DailyMarketAdvisor {
       ? (plan.vixVal < 13 ? `Kam (Low Volatility, VIX ${plan.vixVal})` : plan.vixVal <= 18 ? `Normal (VIX ${plan.vixVal})` : `Tez / High Risk (VIX ${plan.vixVal})`)
       : 'Data check ho raha hai';
 
-    const niftyLine = plan.nifty
+    const niftyLine = plan.nifty && plan.nifty.price != null
       ? `• NIFTY 50: ₹${plan.nifty.price} (Support: ₹${plan.nifty.support} | Resistance: ₹${plan.nifty.resistance})`
       : '• NIFTY 50: Live levels abhi unavailable';
+    const niftyPivotLine = plan.nifty?.pivots
+      ? `  NIFTY Pivot (${plan.nifty.pivots.dateKey}): Upar rukawat: ${plan.nifty.pivots.R1}, ${plan.nifty.pivots.R2}, ${plan.nifty.pivots.R3}. Neeche sahara: ${plan.nifty.pivots.S1}, ${plan.nifty.pivots.S2}, ${plan.nifty.pivots.S3}.`
+      : '  NIFTY Pivot: pichhla closed bar unavailable.';
 
-    const bankLine = plan.bankNifty
+    const bankLine = plan.bankNifty && plan.bankNifty.price != null
       ? `• BANKNIFTY: ₹${plan.bankNifty.price} (Support: ₹${plan.bankNifty.support} | Resistance: ₹${plan.bankNifty.resistance})`
       : '• BANKNIFTY: Live levels abhi unavailable';
+    const bankPivotLine = plan.bankNifty?.pivots
+      ? `  BANKNIFTY Pivot (${plan.bankNifty.pivots.dateKey}): Upar rukawat: ${plan.bankNifty.pivots.R1}, ${plan.bankNifty.pivots.R2}, ${plan.bankNifty.pivots.R3}. Neeche sahara: ${plan.bankNifty.pivots.S1}, ${plan.bankNifty.pivots.S2}, ${plan.bankNifty.pivots.S3}.`
+      : '  BANKNIFTY Pivot: pichhla closed bar unavailable.';
 
     const globalParts = [];
     if (plan.globalCues.sp500Pct != null) globalParts.push(`US Market (S&P 500): ${Number(plan.globalCues.sp500Pct) >= 0 ? '+' : ''}${plan.globalCues.sp500Pct}%`);
@@ -432,7 +489,9 @@ class DailyMarketAdvisor {
     msg += `1. Aaj market ka mood\n`;
     msg += `• ${plan.moodInfo.moodLine}\n`;
     msg += `${niftyLine}\n`;
+    msg += `${niftyPivotLine}\n`;
     msg += `${bankLine}\n`;
+    msg += `${bankPivotLine}\n`;
     msg += `• Aaj Volatility: ${volText}\n`;
     if (globalLine) msg += `${globalLine}\n`;
     msg += `\n`;
@@ -478,12 +537,13 @@ class DailyMarketAdvisor {
     msg += `• Bina Stop-Loss ke koi bhi position open na chhodein.\n\n`;
 
     msg += `4. GARUDA ka final decision\n\n`;
-    msg += `${plan.decisionLine}\n\n`;
+    msg += `Aaj ka faisla: ${plan.decision} (${plan.decisionLine})\n\n`;
 
     msg += `5. Simple instructions\n\n`;
     msg += `"${plan.summarySentence}"\n\n`;
 
-    msg += `🛡️ AQ-004 Paper Advisory Only: Yeh sirf educational/paper plan hai, koi live broker order ya profit guarantee nahi hai.`;
+    msg += `🛡️ AQ-004 Paper Advisory Only: Yeh sirf paper plan hai.\n`;
+    msg += `${plan.maxLossFooter || 'Aaj ka max nuksan: limit: paper mode'}`;
 
     return msg;
   }
@@ -527,6 +587,8 @@ module.exports = {
   MAX_STALE_MINUTES,
   NSE_HOLIDAYS,
   getMarketSessionStatus,
+  computePreviousClosedDailyPivots,
+  resolveMaxLossFooter,
   formatIstDate,
   classifyMoodHindi
 };
