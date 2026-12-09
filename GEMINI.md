@@ -328,3 +328,10 @@ Immediately following the completion of any task, bug fix, deployment, or operat
 - **Main GARUDA Platform (`D:\GARUDA-AI` -> `https://www.garudaos.in`):** Strictly reserved for GARUDA's core OS, products, and approved production features. NEVER pollute `D:\GARUDA-AI` with temporary client dummy/preview websites.
 - **Isolated Client Demo Hub (`D:\GARUDA-DEMOS` -> Separate Static Vercel Project):** ALL client concept previews / dummy sites MUST live strictly inside `D:\GARUDA-DEMOS\<client-slug>\index.html`.
 - **Zero-Bloat Purge Rule:** If a client approves, build their real production deliverables cleanly; if they do NOT approve or go cold, immediately delete `D:\GARUDA-DEMOS\<client-slug>\` so zero unused files or Vercel space are wasted.
+
+
+## 17. Sovereign Direct-On-Screen Reporting & Zero File-Bloat Law ("Seedha Screen Par Do, 100 File Mat Banao" - Permanent Founder Mandate)
+1. **Zero Unnecessary Report File Bloat**:
+   - NEVER clutter the workspace by creating multiple `.md` report/audit/summary files unless Founder Praveen explicitly names and demands those exact files.
+2. **100% Copy-Paste Ready On-Screen Output**:
+   - ALL audit results, tables, exact commands + raw outputs, test results, and architecture summaries MUST be printed **directly on the chat screen** in one clean, structured, copy-paste-ready response so Founder Praveen can immediately copy-paste them to ChatGPT, Claude, or any external reviewer without hunting through multiple files.

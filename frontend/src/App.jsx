@@ -22,6 +22,7 @@ const GuidesIndex = React.lazy(() => import("./pages/GuidesIndex"));
 const GuideArticle = React.lazy(() => import("./pages/GuideArticle"));
 const HighCommandCenter = React.lazy(() => import("./pages/HighCommandCenter"));
 const GrowthCommandCenter = React.lazy(() => import("./pages/GrowthCommandCenter"));
+const MarketingOsDashboard = React.lazy(() => import("./pages/MarketingOsDashboard"));
 const ScholarStudio = React.lazy(() => import("./pages/ScholarStudio"));
 const CreativeStudio = React.lazy(() => import("./pages/CreativeStudio"));
 const CreativeProductionWorkspace = React.lazy(() => import("./pages/CreativeProductionWorkspace"));
@@ -298,6 +299,7 @@ function AppRoutes() {
       <Route path="/high-command" element={<Navigate to="/command-center" replace />} />
       <Route path="/growth" element={growthRoute} />
       <Route path="/growth-command" element={<Navigate to="/growth" replace />} />
+      <Route path="/marketing-os" element={authenticated ? <MarketingOsDashboard /> : <FounderLogin onAuthenticated={() => setAuthenticated(true)} />} />
       <Route path="/founder" element={founderRoute} />
       <Route path="/founder/acquisition" element={acquisitionRoute} />
       <Route path="/bot-verse" element={<BotVerseStudio />} />

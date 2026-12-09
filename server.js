@@ -39,16 +39,40 @@ if (String(process.env.GARUDA_KEEPALIVE ?? "true").toLowerCase() !== "false") {
 
         if (mongoConnected) {
             try { initRevenueOperatingCycle(); console.log("[GARUDA] Revenue operating cycle booted ✓"); } catch (e) { console.error("[GARUDA] revenue operating cycle start failed:", String(e.message).slice(0,300)); }
+            try {
+                const { bootMarketingOs } = require("./src/services/marketingOs/runtimeManager");
+                const mktRec = await bootMarketingOs();
+                console.log(`[GARUDA] Marketing OS startup recovery (${mktRec.storageMode}): recovered=${mktRec.recoveredCount} ✓`);
+            } catch (e) { console.error("[GARUDA] Marketing OS recovery failed:", e.message); }
         } else {
             console.log("[GARUDA] MongoDB unavailable — Mongo workers skipped. API + lead-gen + outreach + affiliate still live.");
+            try {
+                const { bootMarketingOs } = require("./src/services/marketingOs/runtimeManager");
+                const mktRec = await bootMarketingOs();
+                console.log(`[GARUDA] Marketing OS fallback recovery (${mktRec.storageMode}): recovered=${mktRec.recoveredCount} ✓`);
+            } catch (e) { console.error("[GARUDA] Marketing OS fallback recovery failed:", e.message); }
             // Heartbeat: retry Mongo + boot workers if reconnected
             let retries = 0;
             const hb = setInterval(async () => {
               if (connectDB.isMongoConnected && connectDB.isMongoConnected()) {
                 clearInterval(hb);
-                try { initRevenueOperatingCycle(); console.log("[GARUDA] Heartbeat: Mongo reconnected — workers booted ✓"); } catch(e){ console.error("[GARUDA] heartbeat boot failed:", e.message); }
+                try {
+                  initRevenueOperatingCycle();
+                  const { bootMarketingOs } = require("./src/services/marketingOs/runtimeManager");
+                  await bootMarketingOs();
+                  console.log("[GARUDA] Heartbeat: Mongo reconnected — workers & Marketing OS booted ✓");
+                } catch(e){ console.error("[GARUDA] heartbeat boot failed:", e.message); }
               } else if (retries++ < 12) {
-                try { const ok = await connectDB(); if (ok) { clearInterval(hb); initRevenueOperatingCycle(); console.log("[GARUDA] Heartbeat: reconnect success — workers booted ✓"); } } catch {}
+                try {
+                  const ok = await connectDB();
+                  if (ok) {
+                    clearInterval(hb);
+                    initRevenueOperatingCycle();
+                    const { bootMarketingOs } = require("./src/services/marketingOs/runtimeManager");
+                    await bootMarketingOs();
+                    console.log("[GARUDA] Heartbeat: reconnect success — workers & Marketing OS booted ✓");
+                  }
+                } catch {}
               } else { clearInterval(hb); console.log("[GARUDA] Heartbeat: max retries reached"); }
             }, 30000);
         }
