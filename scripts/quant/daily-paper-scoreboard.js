@@ -1,0 +1,124 @@
+/**
+ * 🦅 GARUDA QUANT — DAILY PAPER SCOREBOARD (HINDI / PAPER ONLY)
+ * - Reads data/aq003v2/gq-expectancy-forward-paper.jsonl
+ * - Computes today's new signals, open count, closed N/60, running expectancy & PF
+ *   (if N < 10, labels as "bahut kam data"), plus same-period NIFTY buy-and-hold.
+ * - Dry-run by default (prints message). Sends to Telegram ONLY with --send flag.
+ */
+
+const fs = require('fs');
+const path = require('path');
+const { MarketDataFeed, BENCHMARK_SYMBOL } = require('../../src/services/alphaQuant/marketDataFeed');
+const { readOpenPaperSignals } = require('../../src/services/alphaQuant/paperScanScheduler');
+
+const DEFAULT_FWD_LOG = path.join(__dirname, '..', '..', 'data', 'aq003v2', 'gq-expectancy-forward-paper.jsonl');
+
+function getIstDateKey(date = new Date()) {
+  const ist = new Date(date.getTime() + 330 * 60000);
+  return ist.toISOString().slice(0, 10);
+}
+
+async function buildScoreboard(options = {}) {
+  const now = options.now || new Date();
+  const todayIst = getIstDateKey(now);
+  const fwdLogPath = options.forwardLogPath || DEFAULT_FWD_LOG;
+
+  const opened = [];
+  const closed = [];
+  if (fs.existsSync(fwdLogPath)) {
+    const lines = fs.readFileSync(fwdLogPath, 'utf8').split('\n').map(l => l.trim()).filter(Boolean);
+    for (const line of lines) {
+      try {
+        const rec = JSON.parse(line);
+        if (rec.event === 'PAPER_SIGNAL_OPENED') opened.push(rec);
+        else if (rec.event === 'PAPER_TRADE_CLOSED') closed.push(rec);
+      } catch {
+        // skip malformed
+      }
+    }
+  }
+
+  const todayOpened = opened.filter(r => r.openedAt && getIstDateKey(new Date(r.openedAt)) === todayIst);
+  const openCount = readOpenPaperSignals(fwdLogPath).length;
+  const nClosed = closed.length;
+
+  let statsLine = 'bahut kam data (N < 10)';
+  if (nClosed >= 10) {
+    const netPnl = closed.reduce((s, t) => s + Number(t.netPnl || 0), 0);
+    const exp = (netPnl / nClosed).toFixed(2);
+    const gw = closed.filter(t => Number(t.netPnl || 0) > 0).reduce((s, t) => s + Number(t.netPnl || 0), 0);
+    const gl = Math.abs(closed.filter(t => Number(t.netPnl || 0) <= 0).reduce((s, t) => s + Number(t.netPnl || 0), 0));
+    const pf = gl > 0 ? (gw / gl).toFixed(2) : (gw > 0 ? '999' : '0.00');
+    statsLine = `Expectancy: Rs ${exp}/trade | PF: ${pf} | Net PnL: Rs ${netPnl.toFixed(2)}`;
+  }
+
+  let niftyText = 'N/A (abhi forward period start nahi hua)';
+  if (opened.length > 0 && options.fetchNifty !== false) {
+    try {
+      const feed = options.dataFeed || new MarketDataFeed();
+      const bars = await feed.fetchCandles(BENCHMARK_SYMBOL, '1d', '6mo');
+      const firstTs = Math.min(...opened.map(o => Number(o.entryBarTs || Infinity)).filter(Number.isFinite));
+      const periodBars = bars.filter(b => b.timestamp >= firstTs);
+      if (periodBars.length >= 2) {
+        const startC = periodBars[0].close;
+        const endC = periodBars[periodBars.length - 1].close;
+        const ret = (((endC - startC) / startC) * 100).toFixed(2);
+        niftyText = `${ret}% (${startC} -> ${endC})`;
+      } else {
+        niftyText = 'bahut kam data (same-day / <2 bars)';
+      }
+    } catch (err) {
+      niftyText = `unavailable (${err.message})`;
+    }
+  }
+
+  const message = [
+    `📊 [PAPER ONLY] GARUDA QUANT DAILY SCOREBOARD (${todayIst})`,
+    `• Aaj ke naye signals: ${todayOpened.length}`,
+    `• Abhi open signals: ${openCount}`,
+    `• Closed trades: ${nClosed}/60`,
+    `• Running Performance: ${statsLine}`,
+    `• Same-Period NIFTY Buy & Hold: ${niftyText}`,
+    `⚠️ Sirf PAPER tracking hai — koi live order ya prediction nahi.`
+  ].join('\n');
+
+  return {
+    todayIst,
+    todayOpenedCount: todayOpened.length,
+    openCount,
+    closedCount: nClosed,
+    statsLine,
+    niftyText,
+    message
+  };
+}
+
+async function main() {
+  const send = process.argv.includes('--send');
+  const res = await buildScoreboard();
+  console.log('=== DAILY SCOREBOARD DRY-RUN ===');
+  console.log(res.message);
+  if (send) {
+    const token = process.env.TELEGRAM_BOT_TOKEN;
+    const chatId = process.env.TELEGRAM_CHAT_ID || process.env.FOUNDER_TELEGRAM_ID;
+    if (!token || !chatId) {
+      console.error('Telegram env missing (TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID) — not sent.');
+      process.exit(1);
+    }
+    const resp = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chat_id: chatId, text: res.message })
+    });
+    console.log('Telegram HTTP:', resp.status);
+  }
+}
+
+if (require.main === module) {
+  main().catch(err => {
+    console.error('Scoreboard failed:', err);
+    process.exit(1);
+  });
+}
+
+module.exports = { buildScoreboard };

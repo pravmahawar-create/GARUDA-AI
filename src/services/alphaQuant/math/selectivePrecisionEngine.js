@@ -110,6 +110,7 @@ function evaluateSelectiveSetup(symbol, stockBars, niftyBars, options = {}) {
   const entry = curr.close;
   const qty = Math.max(1, Math.min(Math.floor(1500 / Math.max(0.01, slDist)), Math.floor(25000 / entry)));
   const estCost = computeStrictRoundTripCost({ entryPrice: entry, exitPrice: entry + tpDist, quantity: qty });
+  // VETO_COST_DRAG: daily swing mein inactive, intraday ke liye reserved
   if (!cfg.disabledVetoes.has('VETO_COST_DRAG') && (tpDist * qty < estCost.totalCost * 2.5)) {
     vetoes.push('VETO_COST_DRAG');
   }

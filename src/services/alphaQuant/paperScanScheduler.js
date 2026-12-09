@@ -14,6 +14,7 @@ const crypto = require('crypto');
 const { MarketDataFeed, BENCHMARK_SYMBOL } = require('./marketDataFeed');
 const { ADVISOR_STOCK_UNIVERSE, getMarketSessionStatus } = require('./dailyMarketAdvisor');
 const { evaluateSelectiveSetup } = require('./math/selectivePrecisionEngine');
+const { analyzeMarketContext } = require('./math/signalIntelligenceFilter');
 const { appendHashChainedEntry, writeDailyHashAnchor } = require('./math/hashChainedLog');
 const { trackSignalOutcome } = require('./tradeCommandService');
 
@@ -110,11 +111,17 @@ class PaperScanScheduler {
           }
           if (!stockBars || stockBars.length < 30) continue;
 
-          const evalRes = evaluateSelectiveSetup(item.symbol, stockBars, niftyBars, {
+          const lastBar = stockBars[stockBars.length - 1];
+          const causalNifty = niftyBars.filter(b => b.timestamp <= lastBar.timestamp);
+          if (causalNifty.length < 30) continue;
+
+          const evalRes = evaluateSelectiveSetup(item.symbol, stockBars, causalNifty, {
             minCalibratedProb: this.minCalibratedProb
           });
           if (evalRes.decision === 'TRADE') {
-            const lastBar = stockBars[stockBars.length - 1];
+            const nCtx = analyzeMarketContext(causalNifty.slice(-65), { adxThreshold: 22 });
+            const niftyAdx14 = nCtx.valid && Number.isFinite(nCtx.adx) ? Number(nCtx.adx.toFixed(2)) : null;
+            const adxGe22 = niftyAdx14 !== null ? niftyAdx14 >= 22 : false;
             const signalId = `SIG-${item.symbol.replace('.NS', '')}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
             const record = appendHashChainedEntry(this.forwardLogPath, {
               event: 'PAPER_SIGNAL_OPENED',
@@ -129,6 +136,8 @@ class PaperScanScheduler {
               size: evalRes.qty,
               entryBarTs: lastBar.timestamp,
               calibratedProb: evalRes.calibratedProb,
+              niftyAdx14,
+              adx_ge_22: adxGe22,
               openedAt: now.toISOString()
             });
             openedSignals.push(record);
