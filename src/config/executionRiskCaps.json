@@ -1,0 +1,8 @@
+{
+  "maxLossPerTradeInr": 1500,
+  "maxLossPerDayInr": 3000,
+  "maxOpenPositions": 5,
+  "maxOrderValueInr": 25000,
+  "rejectNakedOptions": true,
+  "confirmationTtlMs": 60000
+}

@@ -84,6 +84,38 @@ async function buildScoreboard(options = {}) {
   const isFriday = isIstFriday(now);
   const shouldSend = todayOpened.length > 0 || todayClosed.length > 0 || isFriday;
 
+  const netPnlAll = closed.reduce((s, t) => s + Number(t.netPnl || 0), 0);
+  const stratPnlOver100kPct = Number(((netPnlAll / 100000) * 100).toFixed(2));
+  let eq = 100000, peak = 100000, stratMaxDdPct = 0;
+  for (const t of closed) {
+    eq += Number(t.netPnl || 0);
+    if (eq > peak) peak = eq;
+    const dd = peak > 0 ? ((peak - eq) / peak) * 100 : 0;
+    if (dd > stratMaxDdPct) stratMaxDdPct = dd;
+  }
+  stratMaxDdPct = Number(stratMaxDdPct.toFixed(2));
+
+  let niftyMaxDdText = 'N/A';
+  if (opened.length > 0 && options.fetchNifty !== false && !niftyText.startsWith('unavailable') && !niftyText.startsWith('bahut kam')) {
+    try {
+      const feed = options.dataFeed || new MarketDataFeed();
+      const bars = await feed.fetchCandles(BENCHMARK_SYMBOL, '1d', '6mo');
+      const firstTs = Math.min(...opened.map(o => Number(o.entryBarTs || Infinity)).filter(Number.isFinite));
+      const periodBars = bars.filter(b => b.timestamp >= firstTs);
+      if (periodBars.length >= 2) {
+        let nPeak = periodBars[0].close, nMaxDd = 0;
+        for (const b of periodBars) {
+          if (b.close > nPeak) nPeak = b.close;
+          const dd = ((nPeak - b.close) / nPeak) * 100;
+          if (dd > nMaxDd) nMaxDd = dd;
+        }
+        niftyMaxDdText = `${nMaxDd.toFixed(2)}%`;
+      }
+    } catch {
+      niftyMaxDdText = 'unavailable';
+    }
+  }
+
   const message = [
     `📊 [PAPER ONLY] GARUDA QUANT DAILY SCOREBOARD (${todayIst})`,
     `• Aaj ke naye signals (opened): ${todayOpened.length} | Pending (t+1 open): ${pendingCount}`,
@@ -91,7 +123,8 @@ async function buildScoreboard(options = {}) {
     `• Closed trades: ${nClosed}/60`,
     `• Missed days: ${missedDays}`,
     `• Running Performance: ${statsLine}`,
-    `• Same-Period NIFTY Buy & Hold: ${niftyText}`,
+    `• Strategy P&L/100k: ${stratPnlOver100kPct}% | Max DD: ${stratMaxDdPct}%`,
+    `• Same-Period NIFTY Buy & Hold: ${niftyText} | Max DD: ${niftyMaxDdText}`,
     `⚠️ Sirf PAPER tracking hai — koi live order ya prediction nahi.`
   ].join('\n');
 
@@ -106,7 +139,10 @@ async function buildScoreboard(options = {}) {
     shouldSend,
     isFriday,
     statsLine,
+    stratPnlOver100kPct,
+    stratMaxDdPct,
     niftyText,
+    niftyMaxDdText,
     message
   };
 }
