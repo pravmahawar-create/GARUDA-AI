@@ -54,8 +54,8 @@ function makeBullNiftyCandles(lastTsSec, count = 65) {
 }
 
 test('Causal regime tag (niftyAdx14, adx_ge_22) is invariant to injected future NIFTY bars', async () => {
-  const now = new Date('2026-12-09T05:30:00Z');
-  const lastSec = Math.floor(now.getTime() / 1000) - 60;
+  const now = new Date('2026-12-09T10:30:00Z'); // 16:00 IST POST_MARKET
+  const lastSec = Math.floor(new Date('2026-12-09T09:59:00Z').getTime() / 1000);
   const stockBars = makePullbackBounceCandles(lastSec, 65, 1400);
   const baseNifty = makeBullNiftyCandles(lastSec, 65);
 
@@ -65,11 +65,12 @@ test('Causal regime tag (niftyAdx14, adx_ge_22) is invariant to injected future 
     forwardLogPath: path.join(tmp1, 'fwd.jsonl'),
     tradeLogPath: path.join(tmp1, 'trade.jsonl'),
     anchorPath: path.join(tmp1, 'anchors.log'),
+    runLogPath: path.join(tmp1, 'runs.jsonl'),
     dataFeed: { fetchCandles: async (sym) => sym === '^NSEI' ? baseNifty : stockBars }
   });
   const r1 = await s1.runDailyCycle({ now });
-  assert.strictEqual(r1.openedCount, 1);
-  const tag1 = { niftyAdx14: r1.openedSignals[0].niftyAdx14, adx_ge_22: r1.openedSignals[0].adx_ge_22 };
+  assert.strictEqual(r1.pendingCount, 1);
+  const tag1 = { niftyAdx14: r1.pendingSignals[0].niftyAdx14, adx_ge_22: r1.pendingSignals[0].adx_ge_22 };
   assert.strictEqual(typeof tag1.niftyAdx14, 'number');
   assert.strictEqual(typeof tag1.adx_ge_22, 'boolean');
 
@@ -86,21 +87,22 @@ test('Causal regime tag (niftyAdx14, adx_ge_22) is invariant to injected future 
     forwardLogPath: path.join(tmp2, 'fwd.jsonl'),
     tradeLogPath: path.join(tmp2, 'trade.jsonl'),
     anchorPath: path.join(tmp2, 'anchors.log'),
+    runLogPath: path.join(tmp2, 'runs.jsonl'),
     dataFeed: { fetchCandles: async (sym) => sym === '^NSEI' ? futureNifty : stockBars }
   });
   const r2 = await s2.runDailyCycle({ now });
-  assert.strictEqual(r2.openedCount, 1);
-  assert.strictEqual(r2.openedSignals[0].niftyAdx14, tag1.niftyAdx14);
-  assert.strictEqual(r2.openedSignals[0].adx_ge_22, tag1.adx_ge_22);
+  assert.strictEqual(r2.pendingCount, 1);
+  assert.strictEqual(r2.pendingSignals[0].niftyAdx14, tag1.niftyAdx14);
+  assert.strictEqual(r2.pendingSignals[0].adx_ge_22, tag1.adx_ge_22);
 });
 
-test('run-paper-scan-once skips holiday/weekend and prevents duplicate opens on 2nd run', async () => {
+test('run-paper-scan-once skips holiday/weekend and prevents duplicate pending on 2nd run', async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'gq-runner-'));
   const fwdLog = path.join(tmp, 'fwd.jsonl');
   const tradeLog = path.join(tmp, 'trade.jsonl');
   const anchorPath = path.join(tmp, 'anchors.log');
-  const now = new Date('2026-12-09T05:30:00Z');
-  const lastSec = Math.floor(now.getTime() / 1000) - 60;
+  const now = new Date('2026-12-09T10:30:00Z'); // 16:00 IST POST_MARKET
+  const lastSec = Math.floor(new Date('2026-12-09T09:59:00Z').getTime() / 1000);
   const stockBars = makePullbackBounceCandles(lastSec, 65, 1400);
   const niftyBars = makeBullNiftyCandles(lastSec, 65);
 
@@ -109,18 +111,18 @@ test('run-paper-scan-once skips holiday/weekend and prevents duplicate opens on 
     forwardLogPath: fwdLog,
     tradeLogPath: tradeLog,
     anchorPath,
+    runLogPath: path.join(tmp, 'runs.jsonl'),
     dataFeed: { fetchCandles: async (sym) => sym === '^NSEI' ? niftyBars : stockBars }
   });
 
-  // Run 1 (market hours): opens 1 signal
+  // Run 1 (16:00 IST post-close): creates 1 PENDING
   const run1 = await runOnce({ scheduler, now });
-  assert.strictEqual(run1.cycle.openedCount, 1);
+  assert.strictEqual(run1.cycle.pendingCount, 1);
   assert.strictEqual(run1.hashChain.valid, true);
 
   // Run 2 (same day): 0 duplicates
-  const run2 = await runOnce({ scheduler, now: new Date('2026-12-09T06:30:00Z') });
-  assert.strictEqual(run2.cycle.openedCount, 0);
-  assert.strictEqual(readOpenPaperSignals(fwdLog).length, 1);
+  const run2 = await runOnce({ scheduler, now: new Date('2026-12-09T11:00:00Z') });
+  assert.strictEqual(run2.cycle.pendingCount, 0);
 
   // Run 3 (holiday/weekend): skipped
   const runHoliday = await runOnce({ scheduler, now: new Date('2026-12-06T06:00:00Z') });

@@ -89,8 +89,8 @@ test('Regression: PAPER_TRADE_CLOSED carries signalId & same-cycle close prevent
   assert.strictEqual(readOpenPaperSignals(fwdLog).length, 0);
 
   // Now test scheduler same-cycle close -> must NOT re-open same symbol in same cycle
-  const day1Now = new Date('2026-12-09T05:30:00Z');
-  const day1Sec = Math.floor(day1Now.getTime() / 1000) - 60;
+  const day1Now = new Date('2026-12-09T10:30:00Z'); // 16:00 IST POST_MARKET
+  const day1Sec = Math.floor(new Date('2026-12-09T09:59:00Z').getTime() / 1000);
   const stockBarsDay1 = makePullbackBounceCandles(day1Sec, 65, 1400);
   const niftyBarsDay1 = makeBullNiftyCandles(day1Sec, 65);
   let stockFeed = stockBarsDay1;
@@ -101,16 +101,21 @@ test('Regression: PAPER_TRADE_CLOSED carries signalId & same-cycle close prevent
     forwardLogPath: fwdLog,
     tradeLogPath: tradeLog,
     anchorPath,
+    runLogPath: path.join(tmpDir, 'runs.jsonl'),
     dataFeed: { fetchCandles: async (sym) => sym === '^NSEI' ? niftyFeed : stockFeed }
   });
 
-  await scheduler.runDailyCycle({ now: day1Now });
-  const openSig = readOpenPaperSignals(fwdLog)[0];
-  stockFeed = [...stockBarsDay1, { timestamp: day1Sec + 86400, open: openSig.entry + 2, high: openSig.target + 10, low: openSig.entry - 2, close: openSig.target + 5, volume: 150000 }];
+  await scheduler.runDailyCycle({ now: day1Now }); // creates PENDING
+  stockFeed = [...stockBarsDay1, { timestamp: day1Sec + 86400, open: 1450, high: 1465, low: 1445, close: 1460, volume: 150000 }];
   niftyFeed = [...niftyBarsDay1, { timestamp: day1Sec + 86400, open: 25600, high: 25700, low: 25580, close: 25680, volume: 210000 }];
+  await scheduler.runDailyCycle({ now: new Date('2026-12-10T04:00:00Z') }); // fills OPENED
 
-  const c2 = await scheduler.runDailyCycle({ now: new Date('2026-12-10T05:30:00Z') });
+  const openSig = readOpenPaperSignals(fwdLog)[0];
+  stockFeed = [...stockFeed, { timestamp: day1Sec + 2 * 86400, open: openSig.entry + 2, high: openSig.target + 10, low: openSig.entry - 2, close: openSig.target + 5, volume: 150000 }];
+  niftyFeed = [...niftyFeed, { timestamp: day1Sec + 2 * 86400, open: 25700, high: 25800, low: 25680, close: 25780, volume: 210000 }];
+
+  const c2 = await scheduler.runDailyCycle({ now: new Date('2026-12-11T10:30:00Z') });
   assert.strictEqual(c2.closedCount, 1);
-  assert.strictEqual(c2.openedCount, 0);
+  assert.strictEqual(c2.pendingCount, 0);
   assert.strictEqual(readOpenPaperSignals(fwdLog).length, 0);
 });

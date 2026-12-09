@@ -1,15 +1,15 @@
 /**
  * 🦅 GARUDA QUANT — DAILY PAPER SCOREBOARD (HINDI / PAPER ONLY)
- * - Reads data/aq003v2/gq-expectancy-forward-paper.jsonl
- * - Computes today's new signals, open count, closed N/60, running expectancy & PF
- *   (if N < 10, labels as "bahut kam data"), plus same-period NIFTY buy-and-hold.
- * - Dry-run by default (prints message). Sends to Telegram ONLY with --send flag.
+ * - Reads data/aq003v2/gq-expectancy-forward-paper.jsonl and missed-runs.log.
+ * - Sends to Telegram ONLY when a signal opened/closed today OR on Friday weekly summary
+ *   (and ONLY when --send flag is explicitly passed).
  */
 
 const fs = require('fs');
 const path = require('path');
 const { MarketDataFeed, BENCHMARK_SYMBOL } = require('../../src/services/alphaQuant/marketDataFeed');
-const { readOpenPaperSignals } = require('../../src/services/alphaQuant/paperScanScheduler');
+const { readOpenPaperSignals, readPendingPaperSignals } = require('../../src/services/alphaQuant/paperScanScheduler');
+const { readMissedRuns, DEFAULT_MISSED_LOG } = require('./check-missed-runs');
 
 const DEFAULT_FWD_LOG = path.join(__dirname, '..', '..', 'data', 'aq003v2', 'gq-expectancy-forward-paper.jsonl');
 
@@ -18,10 +18,16 @@ function getIstDateKey(date = new Date()) {
   return ist.toISOString().slice(0, 10);
 }
 
+function isIstFriday(date = new Date()) {
+  const ist = new Date(date.getTime() + 330 * 60000);
+  return ist.getUTCDay() === 5;
+}
+
 async function buildScoreboard(options = {}) {
   const now = options.now || new Date();
   const todayIst = getIstDateKey(now);
   const fwdLogPath = options.forwardLogPath || DEFAULT_FWD_LOG;
+  const missedLogPath = options.missedLogPath || DEFAULT_MISSED_LOG;
 
   const opened = [];
   const closed = [];
@@ -39,8 +45,11 @@ async function buildScoreboard(options = {}) {
   }
 
   const todayOpened = opened.filter(r => r.openedAt && getIstDateKey(new Date(r.openedAt)) === todayIst);
+  const todayClosed = closed.filter(r => r.timestamp && getIstDateKey(new Date(r.timestamp)) === todayIst);
   const openCount = readOpenPaperSignals(fwdLogPath).length;
+  const pendingCount = readPendingPaperSignals(fwdLogPath).length;
   const nClosed = closed.length;
+  const missedDays = readMissedRuns(missedLogPath).size;
 
   let statsLine = 'bahut kam data (N < 10)';
   if (nClosed >= 10) {
@@ -72,11 +81,15 @@ async function buildScoreboard(options = {}) {
     }
   }
 
+  const isFriday = isIstFriday(now);
+  const shouldSend = todayOpened.length > 0 || todayClosed.length > 0 || isFriday;
+
   const message = [
     `📊 [PAPER ONLY] GARUDA QUANT DAILY SCOREBOARD (${todayIst})`,
-    `• Aaj ke naye signals: ${todayOpened.length}`,
+    `• Aaj ke naye signals (opened): ${todayOpened.length} | Pending (t+1 open): ${pendingCount}`,
     `• Abhi open signals: ${openCount}`,
     `• Closed trades: ${nClosed}/60`,
+    `• Missed days: ${missedDays}`,
     `• Running Performance: ${statsLine}`,
     `• Same-Period NIFTY Buy & Hold: ${niftyText}`,
     `⚠️ Sirf PAPER tracking hai — koi live order ya prediction nahi.`
@@ -85,8 +98,13 @@ async function buildScoreboard(options = {}) {
   return {
     todayIst,
     todayOpenedCount: todayOpened.length,
+    todayClosedCount: todayClosed.length,
     openCount,
+    pendingCount,
     closedCount: nClosed,
+    missedDays,
+    shouldSend,
+    isFriday,
     statsLine,
     niftyText,
     message
@@ -97,8 +115,9 @@ async function main() {
   const send = process.argv.includes('--send');
   const res = await buildScoreboard();
   console.log('=== DAILY SCOREBOARD DRY-RUN ===');
+  console.log(`shouldSend: ${res.shouldSend} (opened=${res.todayOpenedCount}, closed=${res.todayClosedCount}, friday=${res.isFriday})`);
   console.log(res.message);
-  if (send) {
+  if (send && res.shouldSend) {
     const token = process.env.TELEGRAM_BOT_TOKEN;
     const chatId = process.env.TELEGRAM_CHAT_ID || process.env.FOUNDER_TELEGRAM_ID;
     if (!token || !chatId) {
