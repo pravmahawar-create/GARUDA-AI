@@ -47,6 +47,75 @@ const ADVISOR_STOCK_UNIVERSE = [
 ];
 
 const HISTORY_LOG_PATH = path.join(__dirname, '..', '..', '..', 'data', 'aq003v2', 'daily-advisor-history.jsonl');
+const MAX_STALE_MINUTES = 10;
+
+const HOLIDAYS_CONFIG_PATH = path.join(__dirname, '..', '..', 'config', 'nseHolidays.json');
+
+function loadNseHolidays(configPath = HOLIDAYS_CONFIG_PATH) {
+  try {
+    const raw = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+    const all = [];
+    if (raw && raw.holidays && typeof raw.holidays === 'object') {
+      for (const yearList of Object.values(raw.holidays)) {
+        if (Array.isArray(yearList)) all.push(...yearList);
+      }
+    }
+    return new Set(all);
+  } catch {
+    return new Set();
+  }
+}
+
+// Loaded from src/config/nseHolidays.json (2026-2027 NSE trading holidays, IST YYYY-MM-DD)
+const NSE_HOLIDAYS = loadNseHolidays();
+
+function getMarketSessionStatus(now = new Date(), extraHolidays = []) {
+  const ist = new Date(now.getTime() + 330 * 60000);
+  const day = ist.getUTCDay(); // 0 = Sun, 6 = Sat
+  const dateKey = ist.toISOString().slice(0, 10);
+  const totalMinutes = ist.getUTCHours() * 60 + ist.getUTCMinutes();
+  const isWeekend = day === 0 || day === 6;
+  const isHoliday = NSE_HOLIDAYS.has(dateKey) || extraHolidays.includes(dateKey);
+
+  if (isWeekend || isHoliday) {
+    return {
+      session: 'CLOSED_WEEKEND_HOLIDAY',
+      dateKey,
+      isMarketHours: false,
+      isPreMarket: false,
+      isClosed: true,
+      label: isWeekend ? 'MARKET CLOSED (Weekend)' : 'MARKET CLOSED (Holiday)'
+    };
+  }
+  if (totalMinutes < 555) { // Before 09:15 IST
+    return {
+      session: 'PRE_MARKET',
+      dateKey,
+      isMarketHours: false,
+      isPreMarket: true,
+      isClosed: false,
+      label: 'PRE-MARKET (pichhla close)'
+    };
+  }
+  if (totalMinutes <= 930) { // 09:15 - 15:30 IST
+    return {
+      session: 'MARKET_HOURS',
+      dateKey,
+      isMarketHours: true,
+      isPreMarket: false,
+      isClosed: false,
+      label: 'LIVE MARKET HOURS'
+    };
+  }
+  return {
+    session: 'POST_MARKET',
+    dateKey,
+    isMarketHours: false,
+    isPreMarket: false,
+    isClosed: true,
+    label: 'POST-MARKET (aaj ka close)'
+  };
+}
 
 function formatIstDate(date = new Date()) {
   const ist = new Date(date.getTime() + 330 * 60000);
@@ -120,6 +189,7 @@ class DailyMarketAdvisor {
   async generateDailyPlan(options = {}) {
     const now = options.now ? new Date(options.now) : new Date();
     const dateStr = formatIstDate(now);
+    const sessionStatus = getMarketSessionStatus(now, options.holidays || []);
 
     // 1. Fetch Index, VIX & Global Cues in parallel
     const [nifty1h, bankNifty1h, vixData, sp500, gold, usdinr] = await Promise.all([
@@ -137,14 +207,23 @@ class DailyMarketAdvisor {
     const vixVal = vixData && typeof vixData.vix === 'number' ? Number(vixData.vix.toFixed(2)) : null;
     const moodInfo = classifyMoodHindi(niftyCtx, vixVal || 14);
 
-    // Data freshness check
+    // Data freshness check: 10-min stale rule applies ONLY during market hours (09:15-15:30 IST, trading days)
     let freshnessLabel = 'UNKNOWN';
     let lastTickAgeMin = null;
     if (niftyCtx.valid && niftyCtx.timestampMs) {
-      lastTickAgeMin = Math.round((now.getTime() - niftyCtx.timestampMs) / 60000);
-      freshnessLabel = lastTickAgeMin <= 90 ? 'VERIFIED' : 'PARTIAL';
-    } else if (nifty1h.length > 0 || bankNifty1h.length > 0) {
-      freshnessLabel = 'PARTIAL';
+      lastTickAgeMin = Math.max(0, Math.round((now.getTime() - niftyCtx.timestampMs) / 60000));
+    }
+
+    if (sessionStatus.isMarketHours) {
+      if (lastTickAgeMin !== null && lastTickAgeMin <= MAX_STALE_MINUTES) {
+        freshnessLabel = 'VERIFIED';
+      } else {
+        freshnessLabel = 'STALE';
+      }
+    } else if (sessionStatus.isPreMarket) {
+      freshnessLabel = 'PRE-MARKET (pichhla close)';
+    } else {
+      freshnessLabel = sessionStatus.label;
     }
 
     // Global cues summary
@@ -241,16 +320,32 @@ class DailyMarketAdvisor {
     buyOpportunities.sort((a, b) => b.score - a.score);
     sellOpportunities.sort((a, b) => b.score - a.score);
 
-    // 3. Final Decision: TRADE / WAIT / NO TRADE
+    // 3. Final Decision: TRADE / WAIT / NO_TRADE
     let decision = 'NO_TRADE';
     let decisionLine = '🔴 NO TRADE — Aaj capital protect karo.';
     let summarySentence = 'Aaj aapko sirf market dekhna hai aur apna paisa bachana hai. Bina confirmation ke koi bhi trade bilkul nahi karna hai.';
 
-    if (freshnessLabel === 'UNKNOWN') {
+    if (sessionStatus.isPreMarket) {
+      buyOpportunities.length = 0;
+      sellOpportunities.length = 0;
+      decision = 'WAIT';
+      decisionLine = '🟡 WAIT — PRE-MARKET (pichhla close): 09:15 IST opening ke baad confirmation dekhein.';
+      summarySentence = 'Market abhi khula nahi hai (PRE-MARKET pichhla close data). 09:15 IST ke baad fresh ticks aur confirmation par hi nirnay lein.';
+    } else if (sessionStatus.isClosed) {
+      buyOpportunities.length = 0;
+      sellOpportunities.length = 0;
       decision = 'NO_TRADE';
-      decisionLine = '🔴 NO TRADE — Live market data unavailable, aaj capital protect karo.';
-      summarySentence = 'Aaj aapko data clear hone ka wait karna hai. Andaze se koi trade bilkul nahi karna hai.';
+      decisionLine = `🔴 NO TRADE — ${sessionStatus.label}: Market band hai.`;
+      summarySentence = 'Market abhi band hai (weekend/holiday/post-market). Naya trade agle trading session mein fresh data par hi dekhein.';
+    } else if (freshnessLabel === 'STALE' || freshnessLabel === 'UNKNOWN') {
+      buyOpportunities.length = 0;
+      sellOpportunities.length = 0;
+      decision = 'NO_TRADE';
+      decisionLine = '🔴 DATA STALE - NO TRADE';
+      summarySentence = `Market data 10 minute se zyada purana hai (${lastTickAgeMin != null ? lastTickAgeMin + 'm' : 'unavailable'}). DATA STALE - NO TRADE: andaze se koi trade bilkul nahi karna hai.`;
     } else if (vixVal && vixVal >= 22) {
+      buyOpportunities.length = 0;
+      sellOpportunities.length = 0;
       decision = 'NO_TRADE';
       decisionLine = '🔴 NO TRADE — Volatility bahut zyada hai, aaj capital protect karo.';
       summarySentence = 'Aaj aapko bazaar se door rehna hai aur capital safe rakhna hai. High volatility mein jaldbazi bilkul nahi karna hai.';
@@ -265,27 +360,37 @@ class DailyMarketAdvisor {
       summarySentence = 'Aaj aapko watchlist ke levels tootne ka wait karna hai. Jab tak volume ke saath confirmation na aaye, entry bilkul nahi karna hai.';
     }
 
+    const niftyLevel = niftyCtx.valid ? {
+      price: niftyCtx.price,
+      support: niftyCtx.support20,
+      resistance: niftyCtx.resistance20,
+      adx: niftyCtx.adx,
+      rsi: niftyCtx.rsi,
+      direction: niftyCtx.superTrendDirection
+    } : null;
+
+    const bankNiftyLevel = bankCtx.valid ? {
+      price: bankCtx.price,
+      support: bankCtx.support20,
+      resistance: bankCtx.resistance20,
+      direction: bankCtx.superTrendDirection
+    } : null;
+
     const plan = {
       dateStr,
+      sessionStatus,
       freshnessLabel,
       lastTickAgeMin,
+      regime: moodInfo.trendBias,
+      levels: {
+        nifty: niftyLevel,
+        bankNifty: bankNiftyLevel
+      },
       decision,
       decisionLine,
       moodInfo,
-      nifty: niftyCtx.valid ? {
-        price: niftyCtx.price,
-        support: niftyCtx.support20,
-        resistance: niftyCtx.resistance20,
-        adx: niftyCtx.adx,
-        rsi: niftyCtx.rsi,
-        direction: niftyCtx.superTrendDirection
-      } : null,
-      bankNifty: bankCtx.valid ? {
-        price: bankCtx.price,
-        support: bankCtx.support20,
-        resistance: bankCtx.resistance20,
-        direction: bankCtx.superTrendDirection
-      } : null,
+      nifty: niftyLevel,
+      bankNifty: bankNiftyLevel,
       vixVal,
       globalCues: { sp500Pct: spLast, goldUsd: goldLast, usdInr: usdInrLast },
       buyOpportunities: buyOpportunities.slice(0, 2),
@@ -419,6 +524,9 @@ class DailyMarketAdvisor {
 module.exports = {
   DailyMarketAdvisor,
   ADVISOR_STOCK_UNIVERSE,
+  MAX_STALE_MINUTES,
+  NSE_HOLIDAYS,
+  getMarketSessionStatus,
   formatIstDate,
   classifyMoodHindi
 };

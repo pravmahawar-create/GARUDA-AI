@@ -454,148 +454,40 @@ _Capital safety is sovereign. Zero bad trades permitted._`;
   }
 
   /**
-   * Generates and dispatches the 09:00 IST Daily Pre-Market Briefing
+   * Generates and dispatches the Daily Pre-Market / Market Briefing using the
+   * single canonical DailyMarketAdvisor engine (zero contradiction with /plan).
    */
-  async generateAndDispatchPreMarketBriefing(force = false) {
+  async generateAndDispatchPreMarketBriefing(force = false, options = {}) {
     const ist = this.getIstMetrics();
     if (!force && this.state.lastPreMarketBriefingDateKey === ist.dateKey) {
       return { success: true, reason: "Already dispatched today", dateKey: ist.dateKey };
     }
 
-    console.log(`[CloudMarketDesk] 🌅 Generating 09:00 AM IST Pre-Market Briefing for ${ist.dateKey}...`);
-
-    // 1. Fetch Verified Market Data
-    let niftyCandles = [];
-    let bankNiftyCandles = [];
-    let vixData = { vix: 14.5, regime: "NORMAL" };
-    let sp500Candle = null;
-    let btcCandle = null;
-
-    try {
-      niftyCandles = await this.marketDataFeed.fetchCandles("^NSEI", "1d", "5d");
-    } catch (e) {
-      console.warn("[CloudMarketDesk] NIFTY data fallback:", e.message);
-    }
-
-    try {
-      bankNiftyCandles = await this.marketDataFeed.fetchCandles("^NSEBANK", "1d", "5d");
-    } catch (e) {
-      console.warn("[CloudMarketDesk] BANKNIFTY data fallback:", e.message);
-    }
-
-    try {
-      vixData = await this.marketDataFeed.fetchIndiaVix();
-    } catch (e) {
-      console.warn("[CloudMarketDesk] VIX data fallback:", e.message);
-    }
-
-    try {
-      const spCandles = await this.marketDataFeed.fetchCandles("^GSPC", "1d", "5d");
-      if (spCandles && spCandles.length > 0) sp500Candle = spCandles[spCandles.length - 1];
-    } catch (e) {}
-
-    try {
-      const bCandles = await this.marketDataFeed.fetchCandles("BTC-USD", "1d", "5d");
-      if (bCandles && bCandles.length > 0) btcCandle = bCandles[bCandles.length - 1];
-    } catch (e) {}
-
-    // 2. Compute verified Support & Resistance
-    const latestNifty = niftyCandles && niftyCandles.length > 0 ? niftyCandles[niftyCandles.length - 1] : null;
-    const latestBank = bankNiftyCandles && bankNiftyCandles.length > 0 ? bankNiftyCandles[bankNiftyCandles.length - 1] : null;
-
-    const niftyPivots = this.calculatePivotLevels(latestNifty);
-    const bankPivots = this.calculatePivotLevels(latestBank);
-
-    // 3. Classify Market Regime
-    let regimeClassification = { regime: "SIDEWAYS_RANGE", suggestedActions: ["WAIT_FOR_ORB"] };
-    if (niftyCandles && niftyCandles.length >= 5) {
-      try {
-        regimeClassification = this.regimeClassifier.classifyRegime(niftyCandles);
-      } catch (e) {}
-    }
-
-    // 4. Determine Session Plan: TRADE / WAIT / NO TRADE
-    let sessionPlan = "TRADE";
-    let planReason = "High-conviction setups active. Selective intraday breakouts allowed.";
-    if (vixData && vixData.vix > 22) {
-      sessionPlan = "NO TRADE";
-      planReason = `Extreme Volatility Spike (India VIX: ${vixData.vix}). High risk of whipsaws. Capital protection paramount.`;
-    } else if (regimeClassification.regime === "HIGH_VOLATILITY_UNCERTAIN" || regimeClassification.regime === "SIDEWAYS") {
-      sessionPlan = "WAIT";
-      planReason = "Range-bound opening. Wait for 15M Opening Range Breakout (ORB) confirmation after 09:30 AM.";
-    }
-
-    // Format Date
-    const now = new Date();
-    const dateStr = now.toLocaleDateString("en-IN", {
-      weekday: "long",
-      day: "2-digit",
-      month: "short",
-      year: "numeric"
+    const { DailyMarketAdvisor } = require("../../services/alphaQuant/dailyMarketAdvisor");
+    const advisor = options.advisor || new DailyMarketAdvisor({
+      dataFeed: this.marketDataFeed,
+      ...(options.universe ? { universe: options.universe } : {})
     });
 
-    let msg = `🦅 *GARUDA PRE-MARKET EXECUTIVE BRIEFING*\n`;
-    msg += `📅 *${dateStr}* | Session: \`09:00 AM IST\`\n`;
-    msg += `━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n`;
+    const { plan, message } = await advisor.generateDailyPlan({
+      now: options.now,
+      holidays: options.holidays
+    });
 
-    // A. Market Context & Benchmark Levels
-    msg += `🇮🇳 *1. NSE MARKET CONTEXT & PIVOT LEVELS*\n`;
-    if (niftyPivots) {
-      msg += `• *NIFTY 50*: Close ₹${niftyPivots.close} | Pivot: ₹${niftyPivots.pivot}\n`;
-      msg += `   - Resistance: R1 ₹${niftyPivots.r1} • R2 ₹${niftyPivots.r2}\n`;
-      msg += `   - Support: S1 ₹${niftyPivots.s1} • S2 ₹${niftyPivots.s2}\n`;
-    } else {
-      msg += `• NIFTY 50: Baseline ~25,600 (Awaiting live feed sync)\n`;
-    }
-
-    if (bankPivots) {
-      msg += `• *BANK NIFTY*: Close ₹${bankPivots.close} | Pivot: ₹${bankPivots.pivot}\n`;
-      msg += `   - Resistance: R1 ₹${bankPivots.r1} • Support: S1 ₹${bankPivots.s1}\n`;
-    }
-    msg += `• *India VIX*: ${vixData.vix || 14.5} (${vixData.regime || "NORMAL"}) — Volatility Risk: ${vixData.regime === "HIGH_VOLATILITY" ? "ELEVATED" : "CONTROLLED"}\n\n`;
-
-    // B. Global Cues
-    msg += `🌍 *2. GLOBAL CUES*\n`;
-    if (sp500Candle) {
-      msg += `• US S&P 500: ${sp500Candle.close} (High: ${sp500Candle.high} • Low: ${sp500Candle.low})\n`;
-    }
-    if (btcCandle) {
-      msg += `• Bitcoin (BTC): $${Math.round(btcCandle.close).toLocaleString()} (24/7 Global Crypto Sentiment)\n`;
-    }
-    msg += `• Institutional Bias: Selective Sector Rotation\n\n`;
-
-    // C. Market Regime & Focus Sectors
-    msg += `📊 *3. REGIME & RADAR SECTORS*\n`;
-    msg += `• Active Regime: *${regimeClassification.regime}*\n`;
-    msg += `• Key Sectors to Watch: Banking (HDFCBANK, ICICIBANK), IT (TCS, INFY), Energy (RELIANCE)\n`;
-    msg += `• Long Watchlist: Heavyweights consolidating near S1 support with rising volume\n`;
-    msg += `• Short Watchlist: Stocks breaking below 5-day EMA low\n\n`;
-
-    // D. Readiness & Session Posture
-    msg += `⚡ *4. GARUDA AGENT READINESS*\n`;
-    msg += `• Alpha-India Agent: 🟢 ONLINE (15M Sniper Ready)\n`;
-    msg += `• Positional-Swing: 🟢 ONLINE (Daily Trend Filtered)\n`;
-    msg += `• Crypto Fleet: 🟢 ONLINE (24/7 Monitoring)\n`;
-    msg += `• RiskSentinel: 🛡️ ACTIVE (AQ-004 Paper Guard Active)\n\n`;
-
-    // E. Definitive Session Action Plan
-    const planIcon = sessionPlan === "TRADE" ? "🟢" : sessionPlan === "WAIT" ? "🟡" : "🔴";
-    msg += `🎯 *5. TODAY'S ACTION PLAN: ${planIcon} ${sessionPlan}*\n`;
-    msg += `• Direct Guidance: ${planReason}\n`;
-    msg += `• Rule: Never chase opening 5-minute ticks. Wait for clean ORB structure.\n\n`;
-
-    msg += `🛡️ *AQ-004 GOVERNANCE*: PAPER TRADING ONLY • ZERO LIVE BROKER ORDERS.`;
-
-    const dispatchRes = await this.notifier.sendMessage(msg);
+    const dispatchRes = await this.notifier.sendMessage(message, false);
 
     if (dispatchRes && dispatchRes.success !== false) {
       this.state.lastPreMarketBriefingDateKey = ist.dateKey;
       this.saveState();
-      console.log(`[CloudMarketDesk] ✅ 09:00 AM IST Pre-Market Briefing dispatched successfully for ${ist.dateKey}.`);
-      return { success: true, dateKey: ist.dateKey, result: dispatchRes };
+      return { success: true, dateKey: ist.dateKey, plan, message, result: dispatchRes };
     } else {
-      console.warn("[CloudMarketDesk] ❌ Failed to dispatch Pre-Market Briefing:", dispatchRes);
-      return { success: false, error: dispatchRes ? dispatchRes.error : "Unknown error" };
+      return {
+        success: false,
+        dateKey: ist.dateKey,
+        plan,
+        message,
+        error: dispatchRes ? dispatchRes.error : "Unknown error"
+      };
     }
   }
 

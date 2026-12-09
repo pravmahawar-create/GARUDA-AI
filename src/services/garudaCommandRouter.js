@@ -55,6 +55,11 @@ function detectCommand(message) {
   const rawText = String(message || "").trim();
   const text = rawText.toLowerCase();
 
+  if (/(^|\s)\/trade(?:\s+(.+))?$/i.test(rawText)) {
+    const tradeMatch = rawText.match(/(?:^|\s)\/trade(?:\s+(.+))?$/i);
+    return { command: "trade", params: { query: (tradeMatch && tradeMatch[1] ? tradeMatch[1] : "").trim() } };
+  }
+
   if (/(^|\s)\/(plan|aaj|market|pulse|trading)\b|aaj (kya karna|market plan)|market (kya karna|plan batao)/i.test(text)) {
     return { command: "market_plan", params: {} };
   }
@@ -1173,9 +1178,25 @@ async function dispatchCommand(message, context = {}) {
       return handleInsurancePitch(params);
     case "market_plan": {
       const { DailyMarketAdvisor } = require("./alphaQuant/dailyMarketAdvisor");
-      const advisor = new DailyMarketAdvisor();
-      const { message: planMessage } = await advisor.generateDailyPlan();
-      return { command: "market_plan", message: planMessage };
+      const advisor = (mergedContext && mergedContext.advisor) || new DailyMarketAdvisor();
+      const { plan, message: planMessage } = await advisor.generateDailyPlan({
+        now: mergedContext && mergedContext.now,
+        holidays: mergedContext && mergedContext.holidays
+      });
+      return { command: "market_plan", message: planMessage, plan };
+    }
+    case "trade": {
+      const { evaluateTradeCommand } = require("./alphaQuant/tradeCommandService");
+      const res = await evaluateTradeCommand(params.query || "", mergedContext || {});
+      return {
+        command: "trade",
+        message: res.message,
+        decision: res.decision,
+        setup: res.setup,
+        humanConfirmRequired: res.humanConfirmRequired,
+        confirmToken: res.confirmToken || null,
+        logHash: res.logHash
+      };
     }
     default:
       return null;
