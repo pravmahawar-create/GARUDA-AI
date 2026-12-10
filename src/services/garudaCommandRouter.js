@@ -60,6 +60,10 @@ function detectCommand(message) {
     return { command: "trade", params: { query: (tradeMatch && tradeMatch[1] ? tradeMatch[1] : "").trim() } };
   }
 
+  if (/(subah wale|pichhle|last alert|aaj ke alert|alert ka kya hua)/i.test(text)) {
+    return { command: "copilot_memory", params: { query: rawText } };
+  }
+
   if (/(^|\s)\/(plan|aaj|market|pulse|trading)\b|aaj (kya karna|market plan)|market (kya karna|plan batao)/i.test(text)) {
     return { command: "market_plan", params: {} };
   }
@@ -1176,6 +1180,15 @@ async function dispatchCommand(message, context = {}) {
       return handleCreative(params, mergedContext);
     case "insurance_pitch":
       return handleInsurancePitch(params);
+    case "copilot_memory": {
+      const { answerChatMemory } = require("./alphaQuant/copilot/copilotService");
+      const res = await answerChatMemory(params.query || "", {
+        logPath: mergedContext && mergedContext.logPath,
+        nowMs: mergedContext && mergedContext.nowMs,
+        fetcher: mergedContext && mergedContext.fetcher
+      });
+      return { command: "copilot_memory", message: res.answer, ...res };
+    }
     case "market_plan": {
       const { DailyMarketAdvisor } = require("./alphaQuant/dailyMarketAdvisor");
       const advisor = (mergedContext && mergedContext.advisor) || new DailyMarketAdvisor();

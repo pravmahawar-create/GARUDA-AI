@@ -12,6 +12,9 @@ const { Global24x7QuantDaemon } = require('../services/alphaQuant/global24x7Quan
 const { AlphaPotentialAgent } = require('../services/alphaQuant/alphaPotentialAgent');
 const { OptionChainRadar } = require('../services/alphaQuant/optionChainRadar');
 const { MarketDataFeed } = require('../services/alphaQuant/marketDataFeed');
+const { AQ003ForwardPaperEngine } = require('../services/alphaQuant/aq003ForwardPaperEngine');
+const { ensureBaselineFreeze } = require('../services/alphaQuant/aq003BaselineFreeze');
+const { getOwnerWebSyncState } = require('../services/alphaQuant/copilot/copilotService');
 const authRouter = require('../../api/auth');
 
 const globalSwarm = new GlobalQuantSwarm();
@@ -326,6 +329,98 @@ router.post('/daemon/cycle', requireFounderAccess, async (req, res) => {
   try {
     const result = await daemon24x7.runCycle();
     res.json({ success: true, ...result });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+/**
+ * GET /api/finance/quant/aq003/dashboard
+ * Read-only AQ-003 Five-Agent Forward Paper Validation Snapshot
+ */
+router.get('/aq003/dashboard', (req, res) => {
+  try {
+    const snapshot = AQ003ForwardPaperEngine.readSnapshotOnly();
+    res.json({ success: true, ...snapshot });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+/**
+ * GET /api/finance/quant/aq003/baseline
+ * Frozen AQ-002 baseline SHA-256 fingerprints & historical reconciliation
+ */
+router.get('/aq003/baseline', (req, res) => {
+  try {
+    const freeze = ensureBaselineFreeze(false);
+    res.json({ success: true, baseline: freeze });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+/**
+ * POST /api/finance/quant/aq003/cycle
+ * Trigger one authorized AQ-003 forward paper cycle (Founder-only)
+ */
+router.post('/aq003/cycle', requireFounderAccess, async (req, res) => {
+  try {
+    const engine = new AQ003ForwardPaperEngine();
+    const result = await engine.runForwardCycle();
+    res.json({ success: true, ...result });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+/**
+ * POST /api/finance/quant/aq003/agent-pause
+ * Pause/resume an individual AQ-003 agent without modifying strategy parameters
+ */
+router.post('/aq003/agent-pause', requireFounderAccess, (req, res) => {
+  try {
+    const { agentId, paused, reason } = req.body || {};
+    const engine = new AQ003ForwardPaperEngine();
+    const result = engine.setAgentPause(agentId, paused, reason || 'Founder governance control');
+    res.status(result.success ? 200 : 400).json(result);
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+/**
+ * Owner-only read-only auth middleware returning HTTP 401 when unauthenticated.
+ */
+async function requireCopilotOwnerAuth(req, res, next) {
+  if (authRouter.hasValidSession && authRouter.hasValidSession(req)) {
+    return next();
+  }
+  const pin = req.headers['x-founder-pin'] || req.headers['x-founder-key'] || req.query?.founderPin;
+  if (pin) {
+    try {
+      const matches = authRouter.passwordMatches ? await authRouter.passwordMatches(pin) : false;
+      if (matches || (process.env.FOUNDER_ACCESS_PASSWORD && pin === process.env.FOUNDER_ACCESS_PASSWORD)) {
+        return next();
+      }
+    } catch (e) {}
+  }
+  return res.status(401).json({
+    success: false,
+    error: 'UNAUTHORIZED_OWNER_REQUIRED',
+    message: 'Authentication required (401). Public access to copilot signals is disabled.'
+  });
+}
+
+/**
+ * GET /api/finance/quant/copilot/state
+ * Read-only GQ-COPILOT-001 Web Sync (session P&L, open alerts, trade log).
+ * Strictly owner-authenticated; returns 401 without valid auth.
+ */
+router.get('/copilot/state', requireCopilotOwnerAuth, (req, res) => {
+  try {
+    const state = getOwnerWebSyncState();
+    res.json({ success: true, ...state });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }
