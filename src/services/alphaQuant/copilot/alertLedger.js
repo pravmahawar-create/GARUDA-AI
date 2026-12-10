@@ -7,10 +7,14 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { DEFAULT_CONFIG, getIstClock } = require('./gqCopilotConfig');
+const { DEFAULT_CONFIG, getDefaultLogPath, getIstClock } = require('./gqCopilotConfig');
 const { computeIntradayMisCost } = require('../math/intradayCostModel');
 
 const GENESIS_HASH = '0'.repeat(64);
+
+function resolveLogPath(logPath) {
+  return logPath || getDefaultLogPath();
+}
 
 function canonicalString(obj) {
   const keys = Object.keys(obj).sort();
@@ -80,11 +84,20 @@ function verifyHashChain(logPath = DEFAULT_CONFIG.defaultLogPath) {
   return { valid: true, count: lines.length, brokenIndex: null, reason: 'CHAIN_VERIFIED' };
 }
 
-function appendAlert(alert, { nowMs = Date.now(), logPath = DEFAULT_CONFIG.defaultLogPath, virtualCapitalINR = DEFAULT_CONFIG.virtualCapitalINR } = {}) {
+function appendAlert(alert, {
+  nowMs = Date.now(),
+  logPath = getDefaultLogPath(),
+  virtualCapitalINR = DEFAULT_CONFIG.virtualCapitalINR,
+  maxLossPerTradeINR = DEFAULT_CONFIG.maxLossPerTradeINR
+} = {}) {
   const clk = getIstClock(nowMs);
   const id = alert.id || `GQ-${clk.istDate.replace(/-/g, '')}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
   const entry = Number(alert.entryPrice);
-  const qty = alert.quantity || Math.max(1, Math.floor((virtualCapitalINR * 0.5) / Math.max(1, entry)));
+  const sl = Number(alert.sl);
+  const riskPerShare = Math.max(0.25, Math.abs(entry - sl));
+  const maxNotionalQty = Math.max(1, Math.floor((virtualCapitalINR * 0.5) / Math.max(1, entry)));
+  const riskCappedQty = Math.max(1, Math.floor(maxLossPerTradeINR / riskPerShare));
+  const qty = alert.quantity || Math.min(maxNotionalQty, riskCappedQty);
   return appendHashChainedEvent({
     recordType: 'ALERT',
     id,

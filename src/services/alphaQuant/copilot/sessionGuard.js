@@ -8,14 +8,15 @@
  *   - "profit lock" wording ONLY allowed when closedTradesCount > 0 && realizedNetPnlToday > 0
  */
 
-const { DEFAULT_CONFIG, getIstClock } = require('./gqCopilotConfig');
+const { DEFAULT_CONFIG, getDefaultLogPath, getIstClock } = require('./gqCopilotConfig');
 const { getMergedAlerts } = require('./alertLedger');
 
 function evaluateSessionGuard({
-  logPath = DEFAULT_CONFIG.defaultLogPath,
+  logPath = getDefaultLogPath(),
   nowMs = Date.now(),
   virtualCapitalINR = DEFAULT_CONFIG.virtualCapitalINR,
-  maxDailyLossINR = DEFAULT_CONFIG.maxDailyLossINR
+  maxDailyLossINR = DEFAULT_CONFIG.maxDailyLossINR,
+  maxAlertsPerDay = DEFAULT_CONFIG.maxAlertsPerDay
 } = {}) {
   const clk = getIstClock(nowMs);
   const allAlerts = getMergedAlerts(logPath);
@@ -41,7 +42,11 @@ function evaluateSessionGuard({
     blocked = true;
     blockReason = 'AFTER_14_45_IST_CUTOFF';
     message = '14:45 IST ke baad koi naya intraday alert nahi. Aaj ke liye bas, kal dekhenge.';
-  } else if (closedToday.length >= DEFAULT_CONFIG.maxTradesPerDay || todayAlerts.length >= DEFAULT_CONFIG.maxTradesPerDay) {
+  } else if (todayAlerts.length >= maxAlertsPerDay) {
+    blocked = true;
+    blockReason = 'MAX_ALERTS_4_REACHED';
+    message = 'Aaj ke liye bas, kal dekhenge.';
+  } else if (closedToday.length >= DEFAULT_CONFIG.maxTradesPerDay) {
     blocked = true;
     blockReason = 'MAX_TRADES_2_REACHED';
     message = 'Aaj ke liye bas, kal dekhenge.';

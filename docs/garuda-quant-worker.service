@@ -1,0 +1,19 @@
+[Unit]
+Description=GARUDA Quant Headless Cloud Worker (Paper Only)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/opt/garuda-ai
+Environment=NODE_ENV=production
+Environment=TZ=Asia/Kolkata
+Environment=LIVE_TRADING=false
+EnvironmentFile=/opt/garuda-ai/.env
+ExecStart=/usr/bin/node /opt/garuda-ai/scripts/quant/garuda-quant-worker.js
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

@@ -1,24 +1,40 @@
 /**
- * 🦅 GARUDA QUANT — GQ-COPILOT-001 Orchestrator
- * - Dry-run print only (NEVER dispatches to Telegram)
+ * 🦅 GARUDA QUANT — GQ-COPILOT-001/002 Orchestrator
+ * - runCopilotCycle(): single scan + outcome cycle (dry-run or owner-only Telegram)
  * - Strictly paper-only (LIVE_TRADING=false, OPTIONS=NO_TRADE)
- * - Chat memory strictly grounded in data/logs/telegram_sent.jsonl + live quote
+ * - Chat memory strictly grounded in DATA_DIR/logs/telegram_sent.jsonl + live quote
+ * - Daily scoreboard with MIS-adjusted paper P&L and same-day NIFTY move
  */
 
-const { DEFAULT_CONFIG, containsPromiseWords } = require('./gqCopilotConfig');
+const { DEFAULT_CONFIG, getDefaultLogPath, getIstClock, containsPromiseWords } = require('./gqCopilotConfig');
 const { fetchGatedMarketData, defaultYahooFetcher } = require('./feedGate');
-const { evaluatePreRegisteredSetups } = require('./setupEngine');
-const { appendAlert, getMergedAlerts, computeHitRateStats, verifyHashChain } = require('./alertLedger');
+const { evaluatePreRegisteredSetups, splitSessionBars } = require('./setupEngine');
+const { appendAlert, evaluateOpenAlerts, getMergedAlerts, computeHitRateStats, verifyHashChain } = require('./alertLedger');
 const { evaluateSessionGuard, formatSessionSummary } = require('./sessionGuard');
 
-function formatDryRunAlertText(alert, guardState, hitRate) {
+function computePivotLevels(bars, istDate) {
+  const { prevHlc } = splitSessionBars(bars, istDate);
+  if (!prevHlc) return null;
+  const p = (prevHlc.high + prevHlc.low + prevHlc.close) / 3;
+  return {
+    p: Number(p.toFixed(2)),
+    r1: Number((2 * p - prevHlc.low).toFixed(2)),
+    s1: Number((2 * p - prevHlc.high).toFixed(2))
+  };
+}
+
+function formatSimpleHindiAlert(alert, { pivots = null, maxLossPerTradeINR = DEFAULT_CONFIG.maxLossPerTradeINR, guardState, hitRate }) {
+  const rsLine = pivots
+    ? `• R/S Levels: Support S1 ₹${pivots.s1} | Pivot ₹${pivots.p} | Resistance R1 ₹${pivots.r1}`
+    : `• Invalidation Level: ₹${alert.invalidation}`;
   const lines = [
     `🦅 ${alert.label} | ${alert.symbol} (${alert.setupType})`,
-    `• Bias: ${alert.bias}`,
+    `• Disha (Bias): ${alert.bias === 'LONG' ? 'UPAR (BUY)' : 'NEECHE (SELL)'}`,
     `• Entry Zone: ₹${alert.entryZone}`,
+    rsLine,
     `• Stop-Loss (SL): ₹${alert.sl}`,
     `• Target 1 (T1): ₹${alert.t1} | Target 2 (T2): ₹${alert.t2}`,
-    `• Invalidation: ₹${alert.invalidation}`,
+    `• Max Nuksan (Paper Cap): ₹${maxLossPerTradeINR}`,
     `• Valid Till: ${alert.validTillIst}`,
     `• Hit-Rate: ${hitRate.message}`,
     `• Session: ${formatSessionSummary(guardState)}`
@@ -30,86 +46,230 @@ function formatDryRunAlertText(alert, guardState, hitRate) {
   return text;
 }
 
-async function runDryRunScan({
+function formatClosedOutcomeMessage(ev) {
+  const text = [
+    `📊 UNVALIDATED PAPER IDEA — OUTCOME CLOSED`,
+    `• Alert ID: ${ev.alertId} (${ev.symbol})`,
+    `• Result: ${ev.outcome} @ ₹${ev.exitPrice} (${ev.closedAtIst})`,
+    `• Gross P&L: ₹${ev.grossPnl} | MIS Cost: ₹${ev.misCost} | Net P&L: ₹${ev.netPnl}`
+  ].join('\n');
+  if (containsPromiseWords(text)) {
+    throw new Error('POLICY_VIOLATION_PROMISE_WORD_DETECTED');
+  }
+  return text;
+}
+
+async function defaultTelegramOwnerSender(text, ownerChatId) {
+  const token = process.env.TELEGRAM_BOT_TOKEN;
+  const chatId = ownerChatId || process.env.TELEGRAM_FOUNDER_CHAT_ID;
+  if (!token || !chatId) {
+    return { sent: false, reason: 'TELEGRAM_OWNER_CREDENTIALS_MISSING' };
+  }
+  const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ chat_id: chatId, text })
+  });
+  const json = await res.json().catch(() => ({}));
+  return { sent: Boolean(json && json.ok), response: json };
+}
+
+async function runCopilotCycle({
+  dryRun = true,
   symbols = ['^NSEI', 'ICICIBANK.NS', 'RELIANCE.NS', 'HDFCBANK.NS', 'SBIN.NS'],
   nowMs = Date.now(),
-  logPath = DEFAULT_CONFIG.defaultLogPath,
+  dataDir = null,
+  logPath = null,
   fetcher = defaultYahooFetcher,
+  telegramSender = defaultTelegramOwnerSender,
+  ownerChatId = process.env.TELEGRAM_FOUNDER_CHAT_ID,
   virtualCapitalINR = DEFAULT_CONFIG.virtualCapitalINR,
-  maxDailyLossINR = DEFAULT_CONFIG.maxDailyLossINR
+  maxLossPerTradeINR = DEFAULT_CONFIG.maxLossPerTradeINR,
+  maxDailyLossINR = DEFAULT_CONFIG.maxDailyLossINR,
+  feedBlocked = false
 } = {}) {
-  const guard = evaluateSessionGuard({ logPath, nowMs, virtualCapitalINR, maxDailyLossINR });
+  const resolvedLogPath = logPath || getDefaultLogPath(dataDir);
+  const clk = getIstClock(nowMs);
+  const inMarketWindow =
+    clk.totalMinutes >= DEFAULT_CONFIG.copilotScanStartMinutesIst &&
+    clk.totalMinutes <= DEFAULT_CONFIG.intradayCutoffMinutesIst;
+
+  const feedChecks = [];
+  const barsBySymbol = {};
+  for (const symbol of symbols) {
+    try {
+      const { feed, gate } = await fetchGatedMarketData(symbol, { mode: 'SCALP', interval: '5m', range: '5d', nowMs, fetcher });
+      feedChecks.push({ symbol, price: feed.price, ...gate });
+      if (gate.allowed) barsBySymbol[symbol] = feed.bars;
+    } catch (err) {
+      feedChecks.push({ symbol, price: null, allowed: false, mode: 'SCALP', message: err.message });
+    }
+  }
+
+  // Evaluate open alerts for closed outcomes (follow-up ONLY for closed trades)
+  const settledOutcomes = evaluateOpenAlerts(barsBySymbol, resolvedLogPath);
+  const outcomeFollowUps = [];
+  for (const ev of settledOutcomes) {
+    const followUpText = formatClosedOutcomeMessage(ev);
+    let dispatch = { dryRun: true };
+    if (!dryRun) {
+      if (!ownerChatId) throw new Error('OWNER_CHAT_ID_REQUIRED');
+      dispatch = await telegramSender(followUpText, ownerChatId);
+    }
+    outcomeFollowUps.push({ alertId: ev.alertId, outcome: ev.outcome, text: followUpText, dispatch });
+  }
+
+  if (feedBlocked) {
+    return {
+      missionId: DEFAULT_CONFIG.missionId,
+      liveTrading: false,
+      dryRun,
+      blocked: true,
+      blockReason: 'DATA_FEED_BLOCKED',
+      dryRunText: 'Data feed blocked — scalp alerts band hain.',
+      feedChecks,
+      outcomeFollowUps,
+      alerts: []
+    };
+  }
+
+  if (!inMarketWindow) {
+    return {
+      missionId: DEFAULT_CONFIG.missionId,
+      liveTrading: false,
+      dryRun,
+      blocked: true,
+      blockReason: 'OUTSIDE_MARKET_HOURS_0920_1445_IST',
+      dryRunText: `Market hours (09:20-14:45 IST) ke bahar (${clk.istTime}) — naya alert nahi.`,
+      feedChecks,
+      outcomeFollowUps,
+      alerts: []
+    };
+  }
+
+  const guard = evaluateSessionGuard({ logPath: resolvedLogPath, nowMs, virtualCapitalINR, maxDailyLossINR });
   if (!guard.allowed) {
     return {
       missionId: DEFAULT_CONFIG.missionId,
       liveTrading: false,
-      dryRunOnly: true,
+      dryRun,
       blocked: true,
       blockReason: guard.blockReason,
       dryRunText: guard.message,
       guard,
-      alerts: [],
-      feedChecks: []
+      feedChecks,
+      outcomeFollowUps,
+      alerts: []
     };
   }
 
-  const allAlerts = getMergedAlerts(logPath);
+  const allAlerts = getMergedAlerts(resolvedLogPath);
   const hitRate = computeHitRateStats(allAlerts);
-  const feedChecks = [];
   const generatedAlerts = [];
 
   for (const symbol of symbols) {
-    const currentGuard = evaluateSessionGuard({ logPath, nowMs, virtualCapitalINR, maxDailyLossINR });
+    const currentGuard = evaluateSessionGuard({ logPath: resolvedLogPath, nowMs, virtualCapitalINR, maxDailyLossINR });
     if (!currentGuard.allowed) break;
+    const bars = barsBySymbol[symbol];
+    if (!bars) continue;
 
-    const { feed, gate } = await fetchGatedMarketData(symbol, { mode: 'SCALP', interval: '5m', range: '5d', nowMs, fetcher });
-    feedChecks.push({ symbol, price: feed.price, ...gate });
-
-    if (!gate.allowed) {
-      continue;
-    }
-
-    const evalRes = evaluatePreRegisteredSetups({ symbol, bars: feed.bars, nowMs });
+    const evalRes = evaluatePreRegisteredSetups({ symbol, bars, nowMs });
     if (evalRes.status === 'SETUP_FOUND' && evalRes.setups.length) {
       const setup = evalRes.setups[0];
-      const dryRunMessage = formatDryRunAlertText(setup, currentGuard, hitRate);
-      const saved = appendAlert({ ...setup, dryRunMessage }, { nowMs, logPath, virtualCapitalINR });
-      generatedAlerts.push({ ...saved, dryRunText: dryRunMessage });
+      const pivots = computePivotLevels(bars, clk.istDate);
+      const text = formatSimpleHindiAlert(setup, { pivots, maxLossPerTradeINR, guardState: currentGuard, hitRate });
+
+      let dispatch = { dryRun: true };
+      if (!dryRun) {
+        if (!ownerChatId) throw new Error('OWNER_CHAT_ID_REQUIRED');
+        dispatch = await telegramSender(text, ownerChatId);
+      }
+      const saved = appendAlert({ ...setup, dryRunMessage: text }, {
+        nowMs,
+        logPath: resolvedLogPath,
+        virtualCapitalINR,
+        maxLossPerTradeINR
+      });
+      generatedAlerts.push({ ...saved, dryRunText: text, dispatch });
     }
   }
 
   return {
     missionId: DEFAULT_CONFIG.missionId,
     liveTrading: false,
-    dryRunOnly: true,
+    dryRun,
     blocked: false,
-    guard: evaluateSessionGuard({ logPath, nowMs, virtualCapitalINR, maxDailyLossINR }),
+    guard: evaluateSessionGuard({ logPath: resolvedLogPath, nowMs, virtualCapitalINR, maxDailyLossINR }),
     hitRate,
     feedChecks,
+    outcomeFollowUps,
     alerts: generatedAlerts
   };
 }
 
+async function runDryRunScan(opts = {}) {
+  return runCopilotCycle({ ...opts, dryRun: true });
+}
+
+async function generateDailyScoreboard({
+  logPath = null,
+  dataDir = null,
+  nowMs = Date.now(),
+  fetcher = defaultYahooFetcher
+} = {}) {
+  const resolvedLogPath = logPath || getDefaultLogPath(dataDir);
+  const clk = getIstClock(nowMs);
+  const allAlerts = getMergedAlerts(resolvedLogPath);
+  const todayAlerts = allAlerts.filter((a) => a.istDate === clk.istDate);
+  const closedToday = todayAlerts.filter((a) => a.status === 'CLOSED');
+  const paperPnlAfterMisINR = Number(closedToday.reduce((s, a) => s + Number(a.netPnl || 0), 0).toFixed(2));
+  const hitRate = computeHitRateStats(allAlerts);
+
+  let sameDayNiftyMove = null;
+  try {
+    const nifty = await fetcher('^NSEI', '5m', '1d');
+    const prev = Number(nifty.prevClose || 0);
+    const curr = Number(nifty.price || 0);
+    if (prev > 0 && curr > 0) {
+      const pts = Number((curr - prev).toFixed(2));
+      const pct = Number(((pts / prev) * 100).toFixed(2));
+      sameDayNiftyMove = { price: curr, prevClose: prev, points: pts, pct };
+    }
+  } catch (_) {}
+
+  const summaryText = [
+    `📋 GARUDA PAPER SCOREBOARD (${clk.istDate})`,
+    `• Alerts Sent: ${todayAlerts.length} | Closed: ${closedToday.length}`,
+    `• Paper P&L (after MIS costs): ₹${paperPnlAfterMisINR}`,
+    `• NIFTY Same-Day Move: ${sameDayNiftyMove ? `${sameDayNiftyMove.points >= 0 ? '+' : ''}${sameDayNiftyMove.points} pts (${sameDayNiftyMove.pct}%)` : 'unavailable'}`,
+    `• Hit-Rate: ${hitRate.message}`
+  ].join('\n');
+
+  return {
+    istDate: clk.istDate,
+    alertsCount: todayAlerts.length,
+    closedCount: closedToday.length,
+    paperPnlAfterMisINR,
+    sameDayNiftyMove,
+    hitRate,
+    summaryText
+  };
+}
+
 async function answerChatMemory(query, {
-  logPath = DEFAULT_CONFIG.defaultLogPath,
+  logPath = null,
+  dataDir = null,
   nowMs = Date.now(),
   fetcher = defaultYahooFetcher,
   limit = 5
 } = {}) {
-  const alerts = getMergedAlerts(logPath);
+  const resolvedLogPath = logPath || getDefaultLogPath(dataDir);
+  const alerts = getMergedAlerts(resolvedLogPath);
   if (!alerts.length) {
     return { found: false, answer: 'mere paas record nahi', alerts: [], liveQuotes: [] };
   }
 
-  const q = String(query || '').toLowerCase();
-  const isMorningQuery = /subah|morning|pehle|pichhle|last|kya hua/i.test(q);
-  const recent = alerts.slice(-limit);
-  const targetAlerts = isMorningQuery ? recent : recent;
-
-  if (!targetAlerts.length) {
-    return { found: false, answer: 'mere paas record nahi', alerts: [], liveQuotes: [] };
-  }
-
+  const targetAlerts = alerts.slice(-limit);
   const uniqueSyms = Array.from(new Set(targetAlerts.map((a) => a.symbol)));
   const liveQuotes = {};
   for (const sym of uniqueSyms) {
@@ -130,7 +290,6 @@ async function answerChatMemory(query, {
     }
     return `• [${a.id}] ${a.symbol} (${a.istTime}, ${a.bias} @ ₹${a.entryPrice}, SL ₹${a.sl}, T1 ₹${a.t1}) -> Status: OPEN | ${liveStr}`;
   });
-
   lines.push(`• Hit-Rate: ${hitRate.message}`);
 
   return {
@@ -143,17 +302,19 @@ async function answerChatMemory(query, {
 }
 
 function getOwnerWebSyncState({
-  logPath = DEFAULT_CONFIG.defaultLogPath,
+  logPath = null,
+  dataDir = null,
   nowMs = Date.now(),
   virtualCapitalINR = DEFAULT_CONFIG.virtualCapitalINR,
   maxDailyLossINR = DEFAULT_CONFIG.maxDailyLossINR
 } = {}) {
-  const alerts = getMergedAlerts(logPath);
-  const session = evaluateSessionGuard({ logPath, nowMs, virtualCapitalINR, maxDailyLossINR });
+  const resolvedLogPath = logPath || getDefaultLogPath(dataDir);
+  const alerts = getMergedAlerts(resolvedLogPath);
+  const session = evaluateSessionGuard({ logPath: resolvedLogPath, nowMs, virtualCapitalINR, maxDailyLossINR });
   const hitRate = computeHitRateStats(alerts);
   const openAlerts = alerts.filter((a) => a.status === 'OPEN');
   const closedAlerts = alerts.filter((a) => a.status === 'CLOSED');
-  const chainIntegrity = verifyHashChain(logPath);
+  const chainIntegrity = verifyHashChain(resolvedLogPath);
 
   return {
     missionId: DEFAULT_CONFIG.missionId,
@@ -169,8 +330,12 @@ function getOwnerWebSyncState({
 }
 
 module.exports = {
-  formatDryRunAlertText,
+  formatSimpleHindiAlert,
+  formatClosedOutcomeMessage,
+  formatDryRunAlertText: (a, g, h) => formatSimpleHindiAlert(a, { guardState: g, hitRate: h }),
+  runCopilotCycle,
   runDryRunScan,
+  generateDailyScoreboard,
   answerChatMemory,
   getOwnerWebSyncState
 };

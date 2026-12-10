@@ -15,6 +15,7 @@ const { MarketDataFeed } = require('../services/alphaQuant/marketDataFeed');
 const { AQ003ForwardPaperEngine } = require('../services/alphaQuant/aq003ForwardPaperEngine');
 const { ensureBaselineFreeze } = require('../services/alphaQuant/aq003BaselineFreeze');
 const { getOwnerWebSyncState } = require('../services/alphaQuant/copilot/copilotService');
+const { createPinAuthenticator } = require('../services/alphaQuant/copilot/copilotAuth');
 const authRouter = require('../../api/auth');
 
 const globalSwarm = new GlobalQuantSwarm();
@@ -389,28 +390,8 @@ router.post('/aq003/agent-pause', requireFounderAccess, (req, res) => {
   }
 });
 
-/**
- * Owner-only read-only auth middleware returning HTTP 401 when unauthenticated.
- */
-async function requireCopilotOwnerAuth(req, res, next) {
-  if (authRouter.hasValidSession && authRouter.hasValidSession(req)) {
-    return next();
-  }
-  const pin = req.headers['x-founder-pin'] || req.headers['x-founder-key'] || req.query?.founderPin;
-  if (pin) {
-    try {
-      const matches = authRouter.passwordMatches ? await authRouter.passwordMatches(pin) : false;
-      if (matches || (process.env.FOUNDER_ACCESS_PASSWORD && pin === process.env.FOUNDER_ACCESS_PASSWORD)) {
-        return next();
-      }
-    } catch (e) {}
-  }
-  return res.status(401).json({
-    success: false,
-    error: 'UNAUTHORIZED_OWNER_REQUIRED',
-    message: 'Authentication required (401). Public access to copilot signals is disabled.'
-  });
-}
+const copilotPinAuth = createPinAuthenticator();
+const requireCopilotOwnerAuth = copilotPinAuth.middleware(authRouter);
 
 /**
  * GET /api/finance/quant/copilot/state

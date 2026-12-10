@@ -173,8 +173,9 @@ function evaluatePreRegisteredSetups({ symbol, bars, nowMs = Date.now(), isOptio
     }
   }
 
-  // 3. VWAP Pullback (cumulative from 09:15 IST)
-  if (atr14 > 0) {
+  // 3. VWAP Pullback (cumulative from 09:15 IST) — DISABLED on index symbols (^NSEI, ^NSEBANK) due to missing volume
+  const isIndexSymbol = String(symbol || '').startsWith('^') || ['NIFTY', 'BANKNIFTY', 'FINNIFTY'].includes(String(symbol || '').toUpperCase());
+  if (atr14 > 0 && !isIndexSymbol) {
     let cumPv = 0;
     let cumVol = 0;
     let prevVwap = null;
