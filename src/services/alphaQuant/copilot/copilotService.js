@@ -6,7 +6,7 @@
  * - Daily scoreboard with MIS-adjusted paper P&L and same-day NIFTY move
  */
 
-const { DEFAULT_CONFIG, getDefaultLogPath, getIstClock, containsPromiseWords } = require('./gqCopilotConfig');
+const { DEFAULT_CONFIG, INTRADAY_SETUP_STATUS, canEnableIntradaySetup, getDefaultLogPath, getIstClock, containsPromiseWords } = require('./gqCopilotConfig');
 const { fetchGatedMarketData, defaultYahooFetcher } = require('./feedGate');
 const { evaluatePreRegisteredSetups, splitSessionBars } = require('./setupEngine');
 const { appendAlert, evaluateOpenAlerts, getMergedAlerts, computeHitRateStats, verifyHashChain } = require('./alertLedger');
@@ -15,11 +15,88 @@ const { evaluateSessionGuard, formatSessionSummary } = require('./sessionGuard')
 function computePivotLevels(bars, istDate) {
   const { prevHlc } = splitSessionBars(bars, istDate);
   if (!prevHlc) return null;
-  const p = (prevHlc.high + prevHlc.low + prevHlc.close) / 3;
+  const h = prevHlc.high;
+  const l = prevHlc.low;
+  const c = prevHlc.close;
+  const p = (h + l + c) / 3;
+  const r1 = 2 * p - l;
+  const s1 = 2 * p - h;
+  const r2 = p + (h - l);
+  const s2 = p - (h - l);
+  const r3 = h + 2 * (p - l);
+  const s3 = l - 2 * (h - p);
   return {
     p: Number(p.toFixed(2)),
-    r1: Number((2 * p - prevHlc.low).toFixed(2)),
-    s1: Number((2 * p - prevHlc.high).toFixed(2))
+    r1: Number(r1.toFixed(2)),
+    r2: Number(r2.toFixed(2)),
+    r3: Number(r3.toFixed(2)),
+    s1: Number(s1.toFixed(2)),
+    s2: Number(s2.toFixed(2)),
+    s3: Number(s3.toFixed(2))
+  };
+}
+
+async function runInfoOnlyBriefing({
+  dryRun = true,
+  nowMs = Date.now(),
+  dataDir = null,
+  fetcher = defaultYahooFetcher,
+  telegramSender = defaultTelegramOwnerSender,
+  ownerChatId = process.env.TELEGRAM_FOUNDER_CHAT_ID,
+  maxDailyLossINR = DEFAULT_CONFIG.maxDailyLossINR
+} = {}) {
+  const clk = getIstClock(nowMs);
+  const indices = ['^NSEI', '^NSEBANK'];
+  const snapshots = {};
+  for (const sym of indices) {
+    try {
+      const { feed, gate } = await fetchGatedMarketData(sym, { mode: 'INFO', interval: '5m', range: '5d', nowMs, fetcher });
+      const pivots = computePivotLevels(feed.bars, clk.istDate);
+      snapshots[sym] = { price: feed.price, prevClose: feed.prevClose, lastTickAgeMin: gate.lastTickAgeMin, pivots };
+    } catch (err) {
+      snapshots[sym] = { price: null, lastTickAgeMin: null, pivots: null, error: err.message };
+    }
+  }
+
+  const nifty = snapshots['^NSEI'];
+  let regime = 'SIDEWAYS';
+  if (nifty && nifty.price && nifty.prevClose) {
+    const chgPct = ((nifty.price - nifty.prevClose) / nifty.prevClose) * 100;
+    if (chgPct >= 0.35) regime = 'BULLISH';
+    else if (chgPct <= -0.35) regime = 'BEARISH';
+  }
+
+  const fmtIdx = (label, snap) => {
+    if (!snap || !snap.pivots) return `• ${label}: ₹${snap?.price ?? 'N/A'} (age ${snap?.lastTickAgeMin ?? 'N/A'}m) | Pivots unavailable`;
+    const pv = snap.pivots;
+    return `• ${label}: ₹${snap.price} (age ${snap.lastTickAgeMin}m) | R1 ${pv.r1}, R2 ${pv.r2}, R3 ${pv.r3} | S1 ${pv.s1}, S2 ${pv.s2}, S3 ${pv.s3}`;
+  };
+
+  const text = [
+    `🦅 GARUDA QUANT — INFO ONLY BRIEFING (${clk.istDate} ${clk.istTime})`,
+    `• Market Regime: ${regime}`,
+    fmtIdx('NIFTY 50', snapshots['^NSEI']),
+    fmtIdx('BANKNIFTY', snapshots['^NSEBANK']),
+    `• Status: aaj koi validated setup nahi (ORB/Pivot/VWAP: NEGATIVE_60D locked)`,
+    `• Aaj ka Max Nuksan Limit: ₹${maxDailyLossINR} (PAPER ONLY)`
+  ].join('\n');
+
+  let dispatch = { dryRun: true };
+  if (!dryRun) {
+    if (!ownerChatId) throw new Error('OWNER_CHAT_ID_REQUIRED');
+    dispatch = await telegramSender(text, ownerChatId);
+  }
+
+  return {
+    missionId: DEFAULT_CONFIG.missionId,
+    mode: 'INFO_ONLY',
+    liveTrading: false,
+    dryRun,
+    regime,
+    snapshots,
+    text,
+    dispatch,
+    alerts: []
   };
 }
 
@@ -75,6 +152,7 @@ async function defaultTelegramOwnerSender(text, ownerChatId) {
 }
 
 async function runCopilotCycle({
+  mode = DEFAULT_CONFIG.copilotMode,
   dryRun = true,
   symbols = ['^NSEI', 'ICICIBANK.NS', 'RELIANCE.NS', 'HDFCBANK.NS', 'SBIN.NS'],
   nowMs = Date.now(),
@@ -86,8 +164,13 @@ async function runCopilotCycle({
   virtualCapitalINR = DEFAULT_CONFIG.virtualCapitalINR,
   maxLossPerTradeINR = DEFAULT_CONFIG.maxLossPerTradeINR,
   maxDailyLossINR = DEFAULT_CONFIG.maxDailyLossINR,
-  feedBlocked = false
+  feedBlocked = false,
+  newPreregistrationDocPath = null,
+  freshForwardClosedCount = 0
 } = {}) {
+  if (mode === 'INFO_ONLY') {
+    return runInfoOnlyBriefing({ dryRun, nowMs, dataDir, fetcher, telegramSender, ownerChatId, maxDailyLossINR });
+  }
   const resolvedLogPath = logPath || getDefaultLogPath(dataDir);
   const clk = getIstClock(nowMs);
   const inMarketWindow =
@@ -176,6 +259,14 @@ async function runCopilotCycle({
     const evalRes = evaluatePreRegisteredSetups({ symbol, bars, nowMs });
     if (evalRes.status === 'SETUP_FOUND' && evalRes.setups.length) {
       const setup = evalRes.setups[0];
+      const gateLock = canEnableIntradaySetup({
+        setupType: setup.setupType,
+        newPreregistrationDocPath,
+        freshForwardClosedCount
+      });
+      if (!gateLock.allowed) {
+        continue;
+      }
       const pivots = computePivotLevels(bars, clk.istDate);
       const text = formatSimpleHindiAlert(setup, { pivots, maxLossPerTradeINR, guardState: currentGuard, hitRate });
 
@@ -330,6 +421,8 @@ function getOwnerWebSyncState({
 }
 
 module.exports = {
+  computePivotLevels,
+  runInfoOnlyBriefing,
   formatSimpleHindiAlert,
   formatClosedOutcomeMessage,
   formatDryRunAlertText: (a, g, h) => formatSimpleHindiAlert(a, { guardState: g, hitRate: h }),

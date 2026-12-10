@@ -4,11 +4,11 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 
-const { DEFAULT_CONFIG } = require('./gqCopilotConfig');
+const { DEFAULT_CONFIG, INTRADAY_SETUP_STATUS, canEnableIntradaySetup } = require('./gqCopilotConfig');
 const { evaluatePreRegisteredSetups } = require('./setupEngine');
 const { createPinAuthenticator, constantTimeCompare } = require('./copilotAuth');
 const { appendAlert, verifyHashChain } = require('./alertLedger');
-const { runCopilotCycle, generateDailyScoreboard } = require('./copilotService');
+const { runCopilotCycle, runInfoOnlyBriefing, generateDailyScoreboard } = require('./copilotService');
 const { migrateHashChainFiles, backupDataDir, restoreDataDirBackup } = require('./dataDirManager');
 const { QuantCloudWorker } = require('../../../../scripts/quant/garuda-quant-worker');
 
@@ -80,12 +80,28 @@ describe('GQ-COPILOT-002 & GQ-CLOUD-WORKER-001', () => {
     assert.equal(afterUnlock.status, 200);
   });
 
-  it('runs runCopilotCycle in dry-run with simple Hindi alert, UNVALIDATED PAPER IDEA, and scoreboard', async () => {
+  it('defaults to INFO_ONLY mode, blocks NEGATIVE_60D setups without new prereg + 30 forward trades, and emits R1-R3/S1-S3 briefing', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gq002-cycle-'));
     const nowMs = istMs('2026-12-10', 9, 35);
     const bars = buildVwapPullbackBars('2026-12-10');
     let tgCalls = 0;
 
+    assert.equal(DEFAULT_CONFIG.copilotMode, 'INFO_ONLY');
+    assert.equal(INTRADAY_SETUP_STATUS.ORB_BREAKOUT, 'NEGATIVE_60D');
+    assert.equal(INTRADAY_SETUP_STATUS.PIVOT_R1_S1, 'NEGATIVE_60D');
+    assert.equal(INTRADAY_SETUP_STATUS.VWAP_PULLBACK, 'NEGATIVE_60D');
+
+    // NEGATIVE_60D cannot be enabled without new prereg doc + >= 30 fresh forward trades
+    const lockBlocked = canEnableIntradaySetup({ setupType: 'ORB_BREAKOUT', newPreregistrationDocPath: null, freshForwardClosedCount: 10 });
+    assert.equal(lockBlocked.allowed, false);
+    assert.equal(lockBlocked.reason, 'NEGATIVE_60D_LOCKED_REQUIRES_NEW_PREREG_AND_FRESH_DATA');
+
+    const newPreregFile = path.join(tmpDir, 'preregistration-GQ-INTRADAY-002.md');
+    fs.writeFileSync(newPreregFile, '# New Prereg\n', 'utf8');
+    const lockAllowed = canEnableIntradaySetup({ setupType: 'ORB_BREAKOUT', newPreregistrationDocPath: newPreregFile, freshForwardClosedCount: 30 });
+    assert.equal(lockAllowed.allowed, true);
+
+    // Default runCopilotCycle is INFO_ONLY (no trade-idea alerts)
     const cycle = await runCopilotCycle({
       dryRun: true,
       symbols: ['ICICIBANK.NS'],
@@ -105,18 +121,39 @@ describe('GQ-COPILOT-002 & GQ-CLOUD-WORKER-001', () => {
     });
 
     assert.equal(tgCalls, 0);
-    assert.equal(cycle.dryRun, true);
-    assert.equal(cycle.alerts.length, 1);
-    assert.ok(cycle.alerts[0].dryRunText.includes('UNVALIDATED PAPER IDEA'));
-    assert.ok(cycle.alerts[0].dryRunText.includes('Max Nuksan (Paper Cap): ₹100'));
-    assert.ok(cycle.alerts[0].dryRunText.includes('R/S Levels:'));
+    assert.equal(cycle.mode, 'INFO_ONLY');
+    assert.equal(cycle.alerts.length, 0);
+    assert.ok(cycle.text.includes('Market Regime:'));
+    assert.ok(cycle.text.includes('R1 '));
+    assert.ok(cycle.text.includes('R3 '));
+    assert.ok(cycle.text.includes('S1 '));
+    assert.ok(cycle.text.includes('S3 '));
+    assert.ok(cycle.text.includes('aaj koi validated setup nahi'));
+    assert.ok(cycle.text.includes('₹200'));
+
+    // Even if mode='TRADE_IDEA' is forced, NEGATIVE_60D lock blocks ORB/Pivot/VWAP alerts
+    const forced = await runCopilotCycle({
+      mode: 'TRADE_IDEA',
+      dryRun: true,
+      symbols: ['ICICIBANK.NS'],
+      nowMs,
+      dataDir: tmpDir,
+      fetcher: async (sym) => ({
+        symbol: sym,
+        price: 1014,
+        prevClose: 1010,
+        regularMarketTimeMs: nowMs - 10_000,
+        bars
+      })
+    });
+    assert.equal(forced.alerts.length, 0);
 
     const sb = await generateDailyScoreboard({
       dataDir: tmpDir,
       nowMs,
       fetcher: async () => ({ symbol: '^NSEI', price: 25880, prevClose: 25963.35 })
     });
-    assert.equal(sb.alertsCount, 1);
+    assert.equal(sb.alertsCount, 0);
     assert.equal(sb.hitRate.message, 'abhi data kam hai');
     assert.equal(sb.sameDayNiftyMove.points, -83.35);
 
@@ -248,12 +285,12 @@ describe('GQ-COPILOT-002 & GQ-CLOUD-WORKER-001', () => {
 
     const tick1 = await w1.tick(tScan);
     assert.ok(tick1.actions.includes('HEARTBEAT_0910'));
-    assert.ok(tick1.actions.includes('COPILOT_CYCLE'));
+    assert.ok(tick1.actions.includes('INFO_BRIEFING_0920'));
     assert.equal(fs.existsSync(w1.checkpointPath), true);
     const hbCountAfter1 = sent.filter((m) => m.includes('Worker zinda hai')).length;
     assert.equal(hbCountAfter1, 1);
 
-    // Simulate mid-day crash/restart at 09:32 IST (same 5m window)
+    // Simulate mid-day crash/restart at 09:32 IST
     const w2 = new QuantCloudWorker({
       dataDir: tmpDir,
       dryRunCopilot: true,
@@ -272,7 +309,7 @@ describe('GQ-COPILOT-002 & GQ-CLOUD-WORKER-001', () => {
 
     const tick2 = await w2.tick(istMs('2026-12-10', 9, 32));
     assert.equal(tick2.actions.includes('HEARTBEAT_0910'), false);
-    assert.equal(tick2.actions.includes('COPILOT_CYCLE'), false);
+    assert.equal(tick2.actions.includes('INFO_BRIEFING_0920'), false);
 
     // Run 16:00, 16:10, and 17:05 on restarted worker -> NO false MISSED_RUN alert
     await w2.tick(istMs('2026-12-10', 16, 0));

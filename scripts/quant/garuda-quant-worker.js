@@ -11,7 +11,7 @@ const fs = require('fs');
 const path = require('path');
 const { getDataDir, getDefaultLogPath, getIstClock, isNseTradingDay } = require('../../src/services/alphaQuant/copilot/gqCopilotConfig');
 const { fetchGatedMarketData, defaultYahooFetcher } = require('../../src/services/alphaQuant/copilot/feedGate');
-const { runCopilotCycle, generateDailyScoreboard } = require('../../src/services/alphaQuant/copilot/copilotService');
+const { runInfoOnlyBriefing, generateDailyScoreboard } = require('../../src/services/alphaQuant/copilot/copilotService');
 const { getMergedAlerts } = require('../../src/services/alphaQuant/copilot/alertLedger');
 const { backupDataDir } = require('../../src/services/alphaQuant/copilot/dataDirManager');
 
@@ -143,6 +143,7 @@ class QuantCloudWorker {
     if (!this.stateByDate.has(istDate)) {
       this.stateByDate.set(istDate, {
         heartbeat0910: false,
+        infoBriefing0920: false,
         lastSmokeMin: null,
         lastCopilotMin: null,
         alertsCountToday: 0,
@@ -231,22 +232,17 @@ class QuantCloudWorker {
       }
     }
 
-    // 3. 09:20–14:45 IST Copilot Scan (5 min interval)
-    if (clk.totalMinutes >= 9 * 60 + 20 && clk.totalMinutes <= 14 * 60 + 45) {
-      if (st.lastCopilotMin === null || clk.totalMinutes - st.lastCopilotMin >= 5) {
-        st.lastCopilotMin = clk.totalMinutes;
-        await runCopilotCycle({
-          dryRun: this.dryRunCopilot,
-          nowMs,
-          dataDir: this.dataDir,
-          fetcher: this.fetcher,
-          telegramSender: (txt) => this.sendTelegram(txt),
-          feedBlocked: this.feedBlocked
-        });
-        const allAlerts = getMergedAlerts(getDefaultLogPath(this.dataDir));
-        st.alertsCountToday = allAlerts.filter((a) => a.istDate === clk.istDate).length;
-        actions.push('COPILOT_CYCLE');
-      }
+    // 3. 09:20 IST Daily INFO_ONLY Briefing (trade-idea cycle OFF; NEGATIVE_60D locked)
+    if (clk.totalMinutes >= 9 * 60 + 20 && !st.infoBriefing0920) {
+      st.infoBriefing0920 = true;
+      await runInfoOnlyBriefing({
+        dryRun: this.dryRunCopilot,
+        nowMs,
+        dataDir: this.dataDir,
+        fetcher: this.fetcher,
+        telegramSender: (txt) => this.sendTelegram(txt)
+      });
+      actions.push('INFO_BRIEFING_0920');
     }
 
     // 4. 16:00 IST Paper Scanner + Daily Scoreboard
@@ -269,8 +265,8 @@ class QuantCloudWorker {
       st.missedGuard1705 = true;
       const missed = [];
       if (!st.heartbeat0910) missed.push('09:10 Heartbeat');
+      if (!st.infoBriefing0920) missed.push('09:20 Info Briefing');
       if (st.lastSmokeMin === null) missed.push('09:14 Smoke Probe');
-      if (st.lastCopilotMin === null) missed.push('09:20-14:45 Copilot Scan');
       if (!st.scanner1600) missed.push('16:00 Paper Scanner');
       if (!st.archiver1610) missed.push('16:10 Archiver Backup');
       if (missed.length) {

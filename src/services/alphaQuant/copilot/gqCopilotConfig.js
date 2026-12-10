@@ -3,6 +3,7 @@
  * Paper-only intraday copilot. LIVE_TRADING is permanently false here.
  */
 
+const fs = require('fs');
 const path = require('path');
 
 function getDataDir(overrideDir) {
@@ -13,8 +14,36 @@ function getDefaultLogPath(dataDirOverride) {
   return path.join(getDataDir(dataDirOverride), 'logs', 'telegram_sent.jsonl');
 }
 
+const INTRADAY_SETUP_STATUS = Object.freeze({
+  ORB_BREAKOUT: 'NEGATIVE_60D',
+  PIVOT_R1_S1: 'NEGATIVE_60D',
+  PIVOT_R1_REVERSAL: 'NEGATIVE_60D',
+  PIVOT_S1_REVERSAL: 'NEGATIVE_60D',
+  VWAP_PULLBACK: 'NEGATIVE_60D'
+});
+
+function canEnableIntradaySetup({ setupType, newPreregistrationDocPath, freshForwardClosedCount = 0 } = {}) {
+  const status = INTRADAY_SETUP_STATUS[setupType];
+  if (status !== 'NEGATIVE_60D') return { allowed: true, status: status || 'ACTIVE' };
+  const hasNewDoc = Boolean(
+    newPreregistrationDocPath &&
+    !String(newPreregistrationDocPath).endsWith('preregistration-GQ-INTRADAY-001.md') &&
+    fs.existsSync(newPreregistrationDocPath)
+  );
+  const hasFreshData = Number(freshForwardClosedCount) >= 30;
+  if (hasNewDoc && hasFreshData) {
+    return { allowed: true, status: 'RE_ENABLED_WITH_NEW_PREREG' };
+  }
+  return {
+    allowed: false,
+    status: 'NEGATIVE_60D',
+    reason: 'NEGATIVE_60D_LOCKED_REQUIRES_NEW_PREREG_AND_FRESH_DATA'
+  };
+}
+
 const DEFAULT_CONFIG = Object.freeze({
-  missionId: 'GQ-COPILOT-002',
+  missionId: 'GQ-INTRADAY-DIAGNOSE-001',
+  copilotMode: 'INFO_ONLY',
   liveTrading: false,
   optionsPolicy: 'NO_TRADE',
   virtualCapitalINR: Number(process.env.GQ_COPILOT_VIRTUAL_CAPITAL_INR || 20000),
@@ -105,6 +134,8 @@ function isNseTradingDay(dateInput = new Date(), holidaysSet = NSE_HOLIDAYS_2026
 
 module.exports = {
   DEFAULT_CONFIG,
+  INTRADAY_SETUP_STATUS,
+  canEnableIntradaySetup,
   NSE_HOLIDAYS_2026,
   FORBIDDEN_PROMISE_PATTERNS,
   getDataDir,

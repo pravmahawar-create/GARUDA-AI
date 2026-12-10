@@ -166,7 +166,7 @@ async function runTests() {
     assert.strictEqual(gBlocked.allowed, false);
     assert.strictEqual(gBlocked.message, 'Aaj ke liye bas, kal dekhenge.');
 
-    const dryBlocked = await runDryRunScan({ logPath: logLoss, nowMs: istMs('2026-12-10', 10, 15) });
+    const dryBlocked = await runDryRunScan({ mode: 'TRADE_IDEA', logPath: logLoss, nowMs: istMs('2026-12-10', 10, 15) });
     assert.strictEqual(dryBlocked.blocked, true);
     assert.strictEqual(dryBlocked.dryRunText, 'Aaj ke liye bas, kal dekhenge.');
     passed++;
