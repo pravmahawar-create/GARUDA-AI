@@ -223,4 +223,91 @@ describe('GQ-COPILOT-002 & GQ-CLOUD-WORKER-001', () => {
     fs.rmSync(destDir, { recursive: true, force: true });
     fs.rmSync(restoreDir, { recursive: true, force: true });
   });
+
+  it('persists checkpoint across mid-day restart (no duplicate scan, no false MISSED_RUN, hash chain intact)', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gq-ckpt-'));
+    const sent = [];
+    const bars = buildVwapPullbackBars('2026-12-10');
+    const tScan = istMs('2026-12-10', 9, 30);
+
+    const w1 = new QuantCloudWorker({
+      dataDir: tmpDir,
+      dryRunCopilot: true,
+      fetcher: async (sym) => ({
+        symbol: sym,
+        price: 1014,
+        prevClose: 1010,
+        regularMarketTimeMs: tScan - 10_000,
+        bars
+      }),
+      sendTelegram: async (txt) => {
+        sent.push(txt);
+        return { sent: true };
+      }
+    });
+
+    const tick1 = await w1.tick(tScan);
+    assert.ok(tick1.actions.includes('HEARTBEAT_0910'));
+    assert.ok(tick1.actions.includes('COPILOT_CYCLE'));
+    assert.equal(fs.existsSync(w1.checkpointPath), true);
+    const hbCountAfter1 = sent.filter((m) => m.includes('Worker zinda hai')).length;
+    assert.equal(hbCountAfter1, 1);
+
+    // Simulate mid-day crash/restart at 09:32 IST (same 5m window)
+    const w2 = new QuantCloudWorker({
+      dataDir: tmpDir,
+      dryRunCopilot: true,
+      fetcher: async (sym) => ({
+        symbol: sym,
+        price: 1014,
+        prevClose: 1010,
+        regularMarketTimeMs: istMs('2026-12-10', 9, 32) - 10_000,
+        bars
+      }),
+      sendTelegram: async (txt) => {
+        sent.push(txt);
+        return { sent: true };
+      }
+    });
+
+    const tick2 = await w2.tick(istMs('2026-12-10', 9, 32));
+    assert.equal(tick2.actions.includes('HEARTBEAT_0910'), false);
+    assert.equal(tick2.actions.includes('COPILOT_CYCLE'), false);
+
+    // Run 16:00, 16:10, and 17:05 on restarted worker -> NO false MISSED_RUN alert
+    await w2.tick(istMs('2026-12-10', 16, 0));
+    await w2.tick(istMs('2026-12-10', 16, 10));
+    const tick1705 = await w2.tick(istMs('2026-12-10', 17, 5));
+    assert.ok(tick1705.actions.includes('MISSED_GUARD_OK'));
+    assert.equal(sent.some((m) => m.includes('Missed-Run Guard')), false);
+    assert.equal(verifyHashChain(path.join(tmpDir, 'logs', 'telegram_sent.jsonl')).valid, true);
+
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it('enforces single-writer lock and alerts Telegram when a second worker attempts to start', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gq-lock-'));
+    const alerts = [];
+
+    const w1 = new QuantCloudWorker({
+      dataDir: tmpDir,
+      pid: process.pid,
+      sendTelegram: async (txt) => { alerts.push(txt); return { sent: true }; }
+    });
+    const lock1 = await w1.acquireLock();
+    assert.equal(lock1.acquired, true);
+
+    const w2 = new QuantCloudWorker({
+      dataDir: tmpDir,
+      pid: process.pid + 99999,
+      sendTelegram: async (txt) => { alerts.push(txt); return { sent: true }; }
+    });
+    const lock2 = await w2.acquireLock();
+    assert.equal(lock2.acquired, false);
+    assert.equal(lock2.reason, 'LOCK_HELD_BY_ACTIVE_WORKER');
+    assert.ok(alerts.some((m) => m.includes('Single-Writer Guard')));
+
+    assert.equal(w1.releaseLock(), true);
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
 });

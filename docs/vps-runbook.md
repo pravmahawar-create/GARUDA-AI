@@ -78,8 +78,56 @@ pm2 logs garuda-quant-worker --lines 30
 ## 7. Health Check, Backup & Restore
 - **Health file:** `/var/lib/garuda-quant-data/worker-health.json` (`lastHeartbeatMs` updates every 60s).
 - **Daily compressed backup (16:10 IST):** `/var/lib/garuda-quant-data/backups/garuda-data-<timestamp>.tar.gz` (latest 14 retained).
+- **Offsite weekly download (from Laptop):**
+```powershell
+# PowerShell (Windows laptop via scp)
+.\scripts\quant\download-vps-backup.ps1 -VpsUser ubuntu -VpsHost YOUR_VPS_IP
+# Or WSL / Linux / macOS via rsync:
+rsync -avz -e "ssh -i ~/.ssh/id_ed25519" ubuntu@YOUR_VPS_IP:/var/lib/garuda-quant-data/backups/ ./quant-offsite-backups/
+```
 - **Restore command:**
 ```bash
 mkdir -p /var/lib/garuda-quant-data
 tar -xzf /var/lib/garuda-quant-data/backups/garuda-data-YYYY-MM-DDTHH-MM-SS-SSSZ.tar.gz -C /var/lib/garuda-quant-data
 ```
+
+## 8. Laptop-to-VPS Cutover Order (Strict Sequence)
+Execute in this exact order so no duplicate alerts or split-brain writes happen:
+
+### (a) Delete the 4 Laptop Windows `schtasks`
+```powershell
+schtasks /Delete /TN "GARUDA_Smoke_Probe" /F
+schtasks /Delete /TN "GARUDA_Copilot_Scan" /F
+schtasks /Delete /TN "GARUDA_Paper_Scanner" /F
+schtasks /Delete /TN "GARUDA_Daily_Archiver" /F
+schtasks /Query /FO LIST | Select-String "GARUDA"
+```
+
+### (b) Create Final Compressed Backup of Laptop `DATA_DIR`
+```powershell
+node -e "const { backupDataDir } = require('./src/services/alphaQuant/copilot/dataDirManager'); console.log(JSON.stringify(backupDataDir('./data'), null, 2));"
+```
+
+### (c) Upload & Restore on VPS + Verify Hash Chain
+```bash
+scp -i ~/.ssh/id_ed25519 ./data/backups/garuda-data-*.tar.gz ubuntu@YOUR_VPS_IP:/tmp/final-laptop-data.tar.gz
+# On VPS:
+mkdir -p /var/lib/garuda-quant-data
+tar -xzf /tmp/final-laptop-data.tar.gz -C /var/lib/garuda-quant-data
+cd /opt/garuda-ai
+node -e "const { verifyHashChain } = require('./src/services/alphaQuant/copilot/alertLedger'); console.log(JSON.stringify(verifyHashChain('/var/lib/garuda-quant-data/logs/telegram_sent.jsonl')));"
+```
+
+### (d) Start Headless Worker on VPS
+```bash
+cd /opt/garuda-ai
+pm2 start ecosystem.quant.config.cjs
+pm2 save
+```
+
+### (e) Daily Hash-Chain Verification for 3 Consecutive Days
+```bash
+# Run once daily for Day 1, Day 2, Day 3 on VPS:
+node -e "const { verifyHashChain } = require('/opt/garuda-ai/src/services/alphaQuant/copilot/alertLedger'); console.log(new Date().toISOString(), JSON.stringify(verifyHashChain('/var/lib/garuda-quant-data/logs/telegram_sent.jsonl')));"
+```
+
