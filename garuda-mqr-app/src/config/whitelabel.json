@@ -1,0 +1,13 @@
+{
+  "appId": "com.sacchebadshah.pay",
+  "appName": "Sacche Badshah",
+  "shortName": "Sacche Badshah",
+  "accentColor": "#1F6E58",
+  "accentSoft": "#E6F2EE",
+  "bgColor": "#FAF8F4",
+  "surfaceColor": "#FFFFFF",
+  "textColor": "#1E242B",
+  "mutedTextColor": "#5E6873",
+  "borderColor": "#E5E0D8",
+  "apiBaseUrl": "https://garuda-ai-xfif.onrender.com"
+}

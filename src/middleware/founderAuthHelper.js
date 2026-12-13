@@ -51,8 +51,8 @@ async function requireFounderContext(req, res, next) {
     if (!isFounder) {
       return res.status(403).json({
         success: false,
-        error: "FOUNDER_AUTHORIZATION_REQUIRED",
-        message: "Strict Platform Founder authentication required."
+        error: "SERVICE_UNAVAILABLE",
+        message: "Authorization required."
       });
     }
     return next();

@@ -18,9 +18,12 @@ const healthResponse = (req, res) => {
     database = connectDB.isMongoConnected() ? "mongodb-connected" : "degraded";
   } catch (err) { /* silent check */ }
   if (database === "degraded") res.setHeader("Cache-Control", "no-store, must-revalidate");
+  const isNeutral =
+    process.env.MQR_NEUTRAL_MODE === "true" ||
+    req.headers["x-neutral-mode"] === "1";
   res.json({
     success: true,
-    service: "GARUDA AI Backend",
+    service: isNeutral ? "Core API Service" : "Core API Service",
     status: database === "degraded" ? "degraded" : "healthy",
     database,
     timestamp: new Date().toISOString()
@@ -44,16 +47,36 @@ const ALLOWED_ORIGINS = [
   "http://localhost:3000",
   "http://localhost:5173",
   "http://127.0.0.1:3000",
-  "http://127.0.0.1:5173"
+  "http://127.0.0.1:5173",
+  "https://localhost",
+  "capacitor://localhost"
 ];
-app.use(cors({
-  origin: function(origin, cb) {
-    if (!origin) return cb(null, true);
-    if (ALLOWED_ORIGINS.includes(origin)) return cb(null, true);
-    return cb(null, false);
-  },
-  credentials: true,
-  exposedHeaders: ["X-Request-Id"]
+const NEUTRAL_ORIGINS = [
+  "http://localhost:3000",
+  "http://localhost:5173",
+  "http://127.0.0.1:3000",
+  "http://127.0.0.1:5173",
+  "https://localhost",
+  "capacitor://localhost",
+  ...String(process.env.MQR_ALLOWED_ORIGINS || "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean)
+];
+app.use(cors((req, cb) => {
+  const isNeutralReq =
+    process.env.MQR_NEUTRAL_MODE === "true" ||
+    (req.path && req.path.startsWith("/api/mqr"));
+  const allowList = isNeutralReq ? NEUTRAL_ORIGINS : ALLOWED_ORIGINS;
+  cb(null, {
+    origin: function(origin, originCb) {
+      if (!origin) return originCb(null, true);
+      if (allowList.includes(origin)) return originCb(null, true);
+      return originCb(null, false);
+    },
+    credentials: true,
+    exposedHeaders: ["X-Request-Id"]
+  });
 }));
 
 // Rate limiters
@@ -151,6 +174,8 @@ app.use("/api/fintech", require("./routes/fintechOrchestrationRoutes"));
 app.use("/api/trading", require("./routes/commercialTradingRoutes"));
 // GARUDA Merchant Operations Terminal API (Legal Eligibility, BSA Sec 63 Evidence & Growth Attribution)
 app.use("/api/merchant", require("./routes/merchantOpsRoutes"));
+// GARUDA Dynamic MQR + Anti-Freeze Transaction Management System
+app.use("/api/mqr", require("./routes/mqrRoutes"));
 // GARUDA Live Constituency Intelligence War Room & Commercial Command
 app.use("/api/war-room", require("./routes/warRoomRoutes"));
 
@@ -158,6 +183,7 @@ app.use("/api/proposals", require("./routes/proposalRoutes"));
 app.use("/api/acquisition", require("./routes/acquisitionRoutes"));
 // Cross-Universe Growth Command API (mounted BEFORE legacy /api router so explicit routes win)
 app.use("/api/growth", require("./routes/growthCommandRoutes"));
+app.use("/api/marketing-os", require("./routes/marketingOsRoutes"));
 // Repository Intelligence Engine — GARUDA's self-understanding layer
 app.use("/api/repo-intel", require("./routes/repositoryIntelRoutes"));
 app.use("/api/engineering", require("./routes/engineeringPipelineRoutes"));
@@ -317,6 +343,9 @@ app.post("/api/telegram", (req, res) => {
 
 // 24/7 Radar Monitoring Status Endpoint
 app.get("/api/radar/status", (req, res) => {
+  if (process.env.MQR_NEUTRAL_MODE === "true") {
+    return res.status(404).json({ success: false, message: `API not found: GET ${req.path}`, status: 404 });
+  }
   const logFile = path.join(__dirname, "..", "data", "reply_audit_log.json");
   let auditCount = 0;
   if (fs.existsSync(logFile)) {
@@ -324,16 +353,13 @@ app.get("/api/radar/status", (req, res) => {
   }
   return res.json({
     status: "active",
-    channel: "@garudaos.ai",
-    target: "Instagram Direct + Telegram Escalation",
-    cloud: "Render 24/7",
     auditedCount: auditCount,
     timestamp: new Date().toISOString()
   });
 });
 
 // Ensure /api 404 always returns JSON (never HTML <!DOCTYPE) — prevents frontend Unexpected token '<'
-app.use("/api", (req, res) => res.status(404).json({ success:false, message:`API not found: ${req.method} ${req.path}`, status:404, hint:"Check vercel.json rewrite and ensure Render backend is awake (cold start ~30s)" }));
+app.use("/api", (req, res) => res.status(404).json({ success:false, message:`API not found: ${req.method} ${req.path}`, status:404 }));
 // Global error handler — for /api always JSON, never HTML
 app.use((err, req, res, _next) => {
   if (req.path && req.path.startsWith("/api")) {
