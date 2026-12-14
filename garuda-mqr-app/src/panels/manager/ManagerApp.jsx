@@ -2,6 +2,24 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createManagerApiClient } from './managerApi'
 import { copyToClipboard, formatAgentThreadTranscript } from '../../lib/clipboard.js'
 import { usePanelKeyboardScroll } from '../../lib/keyboardScroll.js'
+import whitelabelConfig from '../../config/whitelabel.json'
+
+function resolvePublicOrigin(apiBaseUrl) {
+  const fallback = String(apiBaseUrl || whitelabelConfig.apiBaseUrl || '')
+    .trim()
+    .replace(/\/+$/, '')
+  if (typeof window === 'undefined') return fallback
+  const origin = String(window.location.origin || '').trim()
+  if (
+    !origin ||
+    origin.startsWith('capacitor://') ||
+    origin.startsWith('http://localhost') ||
+    origin.startsWith('https://localhost')
+  ) {
+    return fallback || origin
+  }
+  return origin
+}
 
 const KEYS = {
   token: 'mqr_mgr_token',
@@ -31,13 +49,17 @@ function readCreds() {
 export default function ManagerApp() {
   const [tab, setTab] = useState('overview')
   const [token, setToken] = useState(() => localStorage.getItem(KEYS.token) || '')
-  const [apiBaseUrl, setApiBaseUrl] = useState(() => localStorage.getItem(KEYS.baseUrl) || '')
+  const [apiBaseUrl, setApiBaseUrl] = useState(
+    () => localStorage.getItem(KEYS.baseUrl) || whitelabelConfig.apiBaseUrl || ''
+  )
   const [savedCreds, setSavedCreds] = useState(readCreds)
   const [merchantId, setMerchantId] = useState(savedCreds.merchantId || '')
   const [managerId, setManagerId] = useState(savedCreds.managerId || '')
   const [pin, setPin] = useState('')
   const [showEndpoint, setShowEndpoint] = useState(false)
-  const [endpointInput, setEndpointInput] = useState(() => localStorage.getItem(KEYS.baseUrl) || '')
+  const [endpointInput, setEndpointInput] = useState(
+    () => localStorage.getItem(KEYS.baseUrl) || whitelabelConfig.apiBaseUrl || ''
+  )
 
   const [overview, setOverview] = useState(null)
   const [ledger, setLedger] = useState([])
@@ -912,7 +934,7 @@ export default function ManagerApp() {
                 <div style={{ minWidth: 0 }}>
                   <div style={{ fontSize: 15, fontWeight: 800 }}>Self-Serve Payin Link (Gateway URL)</div>
                   <div style={{ fontSize: 12, color: 'var(--muted)', wordBreak: 'break-all', marginTop: 2 }}>
-                    {`${typeof window !== 'undefined' ? window.location.origin : ''}/pay.html?merchant=${encodeURIComponent(
+                    {`${resolvePublicOrigin(apiBaseUrl)}/pay.html?merchant=${encodeURIComponent(
                       overview?.merchant?.merchantId || savedCreds.merchantId || ''
                     )}`}
                   </div>
@@ -922,7 +944,7 @@ export default function ManagerApp() {
                   className="btn btn-primary btn-sm"
                   onClick={() =>
                     copyText(
-                      `${typeof window !== 'undefined' ? window.location.origin : ''}/pay.html?merchant=${encodeURIComponent(
+                      `${resolvePublicOrigin(apiBaseUrl)}/pay.html?merchant=${encodeURIComponent(
                         overview?.merchant?.merchantId || savedCreds.merchantId || ''
                       )}`,
                       'Gateway Payin Link copied!'
@@ -1706,7 +1728,7 @@ export default function ManagerApp() {
                 }}
               >
                 {overview?.merchant?.operatorAppDownloadUrl ||
-                  (typeof window !== 'undefined' ? window.location.origin : 'https://app.merchant.local')}
+                  `${resolvePublicOrigin(apiBaseUrl)}/operator.html`}
               </div>
               <button
                 type="button"
@@ -1714,7 +1736,7 @@ export default function ManagerApp() {
                 onClick={() =>
                   copyText(
                     overview?.merchant?.operatorAppDownloadUrl ||
-                      (typeof window !== 'undefined' ? window.location.origin : ''),
+                      `${resolvePublicOrigin(apiBaseUrl)}/operator.html`,
                     'Onboarding Link'
                   )
                 }
@@ -1849,7 +1871,7 @@ export default function ManagerApp() {
                 const isEditing = editingOpId === op.operatorId
                 const appLink =
                   overview?.merchant?.operatorAppDownloadUrl ||
-                  (typeof window !== 'undefined' ? window.location.origin : '')
+                  `${resolvePublicOrigin(apiBaseUrl)}/operator.html`
                 const inviteText = `Operator Login Details\nApp Link: ${appLink}\nMerchant ID: ${overview?.merchant?.merchantId || savedCreds.merchantId}\nOperator ID: ${op.operatorId}${tl ? `\nTeam Lead: ${tl.name}` : ''}${op.boundWhatsappNumber ? `\nBound WhatsApp: ${op.boundWhatsappNumber}` : ''}`
 
                 return (

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createAdminApiClient } from './adminApi'
 import { usePanelKeyboardScroll } from '../../lib/keyboardScroll.js'
+import whitelabelConfig from '../../config/whitelabel.json'
 
 const KEYS = {
   founderKey: 'mqr_admin_founder_key',
@@ -26,7 +27,9 @@ export default function AdminApp() {
   const [tab, setTab] = useState('command')
   const [unlocked, setUnlocked] = useState(() => localStorage.getItem(KEYS.unlocked) === '1')
   const [founderKey, setFounderKey] = useState(() => localStorage.getItem(KEYS.founderKey) || '')
-  const [apiBaseUrl, setApiBaseUrl] = useState(() => localStorage.getItem(KEYS.baseUrl) || '')
+  const [apiBaseUrl, setApiBaseUrl] = useState(
+    () => localStorage.getItem(KEYS.baseUrl) || whitelabelConfig.apiBaseUrl || ''
+  )
   const [selectedMerchantId, setSelectedMerchantId] = useState('')
 
   const [killSwitch, setKillSwitch] = useState({ globalPaused: false, reason: null })

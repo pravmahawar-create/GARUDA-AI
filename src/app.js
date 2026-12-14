@@ -101,6 +101,26 @@ const distPath = path.join(__dirname, "..", "frontend", "dist");
 if (fs.existsSync(distPath)) {
   app.use(express.static(distPath));
 }
+// Sacche Badshah / MQR multi-panel static serving (Payin plug-in link, Operator, Manager, Admin)
+const mqrAppRoot = path.join(__dirname, "..", "garuda-mqr-app");
+for (const dir of ["dist-payin", "dist-manager", "dist-admin", "dist"]) {
+  const assetsDir = path.join(mqrAppRoot, dir, "assets");
+  if (fs.existsSync(assetsDir)) {
+    app.use("/assets", express.static(assetsDir, { maxAge: "1d", etag: true }));
+  }
+}
+const mqrPanelPages = [
+  { routes: ["/pay", "/pay.html"], file: path.join(mqrAppRoot, "dist-payin", "pay.html") },
+  { routes: ["/manager", "/manager.html"], file: path.join(mqrAppRoot, "dist-manager", "manager.html") },
+  { routes: ["/admin", "/admin.html"], file: path.join(mqrAppRoot, "dist-admin", "admin.html") },
+  { routes: ["/operator", "/operator.html"], file: path.join(mqrAppRoot, "dist", "index.html") }
+];
+for (const entry of mqrPanelPages) {
+  app.get(entry.routes, (req, res, next) => {
+    if (fs.existsSync(entry.file)) return res.sendFile(entry.file);
+    return next();
+  });
+}
 app.use(express.static(path.join(__dirname, "..", "public")));
 // Serve Niravi attachment artifacts under /data/proposals (read-only, Founder gated previews)
 const proposalsDataPath = path.join(__dirname, "..", "data", "proposals");
