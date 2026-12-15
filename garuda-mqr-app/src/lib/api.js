@@ -81,7 +81,6 @@ export function createMqrApiClient({
       }
       if (
         (response.status === 423 ||
-          response.status === 503 ||
           errorCode === 'GLOBAL_KILL_SWITCH_ACTIVE' ||
           errorCode === 'MERCHANT_KILL_SWITCH_ACTIVE') &&
         typeof onKillSwitch === 'function'

@@ -872,6 +872,9 @@ export default function AdminApp() {
                       {d.bindStatus === 'PENDING_APPROVAL' && (
                         <button type="button" className="btn btn-primary btn-sm" onClick={() => handleDeviceAction(d.deviceId, 'BIND')}>Approve</button>
                       )}
+                      {d.bindStatus === 'REVOKED' && (
+                        <button type="button" className="btn btn-primary btn-sm" onClick={() => handleDeviceAction(d.deviceId, 'APPROVE')}>Re-Approve</button>
+                      )}
                       {d.bindStatus !== 'REVOKED' && (
                         <button type="button" className="btn btn-danger btn-sm" onClick={() => handleDeviceAction(d.deviceId, 'REVOKE')}>Revoke</button>
                       )}

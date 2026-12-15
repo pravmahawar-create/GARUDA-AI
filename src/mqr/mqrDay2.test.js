@@ -613,6 +613,17 @@ test("MQR Day 2 Full End-to-End HTTP Integration Suite", async () => {
     assert.equal(revokedOp.status, 403);
     assert.equal(revokedOp.data.error, "DEVICE_REVOKED");
 
+    // 12b. Re-approve REVOKED device -> BOUND again, operator bootstrap succeeds
+    const reapproveRes = await apiCall(baseUrl, "/api/mqr/admin/devices/dev_1/approve", {
+      method: "POST",
+      headers: founderHeaders,
+      body: { action: "APPROVE" }
+    });
+    assert.equal(reapproveRes.status, 200);
+    assert.equal(reapproveRes.data.device.bindStatus, "BOUND");
+    const restoredOp = await apiCall(baseUrl, "/api/mqr/operator/bootstrap", { headers: opHeaders });
+    assert.equal(restoredOp.status, 200);
+
     // 13. Reconcile without UTR must fail with 409 UTR_NOT_SUBMITTED
     const unpaidQr = await apiCall(baseUrl, "/api/mqr/qr/generate", {
       method: "POST",
@@ -692,6 +703,18 @@ test("MQR Day 2 Full End-to-End HTTP Integration Suite", async () => {
           const bind3 = await apiCall(baseUrl, "/api/mqr/admin/devices/dev_beta_ec3/approve", { method: "POST", headers: founderHeaders, body: { action: "BIND" } });
           assert.equal(bind3.status, 409);
           assert.equal(bind3.data.error, "MAX_BOUND_DEVICES_REACHED");
+
+          // Revoke dev_beta_ec1, bind dev_beta_ec3, then re-approving REVOKED dev_beta_ec1 must hit 409 MAX_BOUND_DEVICES_REACHED
+          assert.equal((await apiCall(baseUrl, "/api/mqr/admin/devices/dev_beta_ec1/approve", { method: "POST", headers: founderHeaders, body: { action: "REVOKE" } })).status, 200);
+          assert.equal((await apiCall(baseUrl, "/api/mqr/admin/devices/dev_beta_ec3/approve", { method: "POST", headers: founderHeaders, body: { action: "BIND" } })).status, 200);
+          const reapproveFull = await apiCall(baseUrl, "/api/mqr/admin/devices/dev_beta_ec1/approve", { method: "POST", headers: founderHeaders, body: { action: "APPROVE" } });
+          assert.equal(reapproveFull.status, 409);
+          assert.equal(reapproveFull.data.error, "MAX_BOUND_DEVICES_REACHED");
+          // Free slot by revoking dev_beta_ec3, then re-approve dev_beta_ec1 -> BOUND
+          assert.equal((await apiCall(baseUrl, "/api/mqr/admin/devices/dev_beta_ec3/approve", { method: "POST", headers: founderHeaders, body: { action: "REVOKE" } })).status, 200);
+          const reapproveOk = await apiCall(baseUrl, "/api/mqr/admin/devices/dev_beta_ec1/approve", { method: "POST", headers: founderHeaders, body: { action: "APPROVE" } });
+          assert.equal(reapproveOk.status, 200);
+          assert.equal(reapproveOk.data.device.bindStatus, "BOUND");
 
           // Login with ECDSA Keystore signature
           const ecCh = await apiCall(baseUrl, "/api/mqr/operator/device/challenge", {

@@ -279,7 +279,7 @@ function createMqrRouter(deps = {}) {
             merchant.operatorAppDownloadUrl ||
             merchant.whiteLabelConfig?.operatorAppDownloadUrl ||
             "",
-          sessionTtlSeconds: Number(merchant.sessionTtlSeconds || 300),
+          sessionTtlSeconds: Number(merchant.sessionTtlSeconds || 86400),
           maxConcurrentSessions
         }),
         operator: sanitizeForOperator({
@@ -686,7 +686,7 @@ function createMqrRouter(deps = {}) {
             "",
           killSwitchPaused: Boolean(merchant.killSwitchPaused),
           serviceHold: Boolean(merchant.founderLocked || merchant.serviceHold),
-          sessionTtlSeconds: Number(merchant.sessionTtlSeconds || 300),
+          sessionTtlSeconds: Number(merchant.sessionTtlSeconds || 86400),
           managerId: merchant.managerId,
           managerName: merchant.managerName
         }),
@@ -1682,7 +1682,7 @@ function createMqrRouter(deps = {}) {
           killSwitchPaused: Boolean(merchant.killSwitchPaused),
           serviceHold: isServiceHold,
           serviceHoldReason: isServiceHold ? "System Maintenance" : null,
-          sessionTtlSeconds: Number(merchant.sessionTtlSeconds || 300)
+          sessionTtlSeconds: Number(merchant.sessionTtlSeconds || 86400)
         },
         flows: (flows || []).map((f) => ({
           flowId: f.flowId,
@@ -1863,7 +1863,7 @@ function createMqrRouter(deps = {}) {
           partnerShareBps: partnerBps,
           maxConcurrentSessionsPerOperator: Number(body.maxConcurrentSessionsPerOperator ?? 3),
           maxBoundDevicesPerMerchant: Number(body.maxBoundDevicesPerMerchant ?? 3),
-          sessionTtlSeconds: Number(body.sessionTtlSeconds ?? 300),
+          sessionTtlSeconds: Number(body.sessionTtlSeconds ?? 86400),
           killSwitchPaused: Boolean(body.killSwitchPaused ?? false),
           blacklistedPayerRefs: Array.isArray(body.blacklistedPayerRefs) ? body.blacklistedPayerRefs : [],
           managerId: body.managerId || "",

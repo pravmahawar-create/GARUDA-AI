@@ -47,7 +47,7 @@
   flex: 1;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
-  padding: 16px 18px 40px;
+  padding: 16px 18px max(56px, calc(env(safe-area-inset-bottom, 0px) + 40px));
 }
 
 .panel-body:focus {

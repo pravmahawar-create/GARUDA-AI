@@ -120,7 +120,7 @@ test("1. All 10 MQR Mongoose models & defaults are properly registered", () => {
   assert.equal(MqrMerchant.schema.path("garudaShareBps").defaultValue, 200);
   assert.equal(MqrMerchant.schema.path("partnerShareBps").defaultValue, 200);
   assert.equal(MqrMerchant.schema.path("maxConcurrentSessionsPerOperator").defaultValue, 3);
-  assert.equal(MqrMerchant.schema.path("sessionTtlSeconds").defaultValue, 300);
+  assert.equal(MqrMerchant.schema.path("sessionTtlSeconds").defaultValue, 86400);
 
   assert.equal(MqrCollectionAccount.schema.path("dailyLimitMinor").defaultValue, 5000000);
   assert.equal(MqrCollectionAccount.schema.path("txCountLimit").defaultValue, 50);

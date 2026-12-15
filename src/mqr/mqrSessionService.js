@@ -281,7 +281,7 @@ class MqrSessionService {
 
     const sessionId = `mqrsess_${Date.now()}_${crypto.randomBytes(4).toString("hex")}`;
     const ledgerId = `mqrled_${Date.now()}_${crypto.randomBytes(4).toString("hex")}`;
-    const ttlSeconds = Number(merchant.sessionTtlSeconds || 300);
+    const ttlSeconds = Number(merchant.sessionTtlSeconds || 86400);
     const expiresAt = new Date(now.getTime() + ttlSeconds * 1000);
     const upiUri = account.upiId
       ? buildUpiUri({
@@ -449,7 +449,7 @@ class MqrSessionService {
 
     const sessionId = `mqrsess_${Date.now()}_${crypto.randomBytes(4).toString("hex")}`;
     const ledgerId = `mqrled_${Date.now()}_${crypto.randomBytes(4).toString("hex")}`;
-    const baseTtl = Number(merchant.sessionTtlSeconds || 300);
+    const baseTtl = Number(merchant.sessionTtlSeconds || 86400);
     const ttlSeconds = normalizedQrMode === "STATIC" ? Math.max(baseTtl, 1800) : baseTtl;
     const expiresAt = new Date(now.getTime() + ttlSeconds * 1000);
     const upiUri = !account.upiId

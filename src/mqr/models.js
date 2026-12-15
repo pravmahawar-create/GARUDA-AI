@@ -88,7 +88,7 @@ const MqrMerchantSchema = new mongoose.Schema(
     partnerShareBps: { type: Number, default: 200, min: 0 },
     maxConcurrentSessionsPerOperator: { type: Number, default: 3, min: 1 },
     maxBoundDevicesPerMerchant: { type: Number, default: 3, min: 1 },
-    sessionTtlSeconds: { type: Number, default: 300, min: 30 },
+    sessionTtlSeconds: { type: Number, default: 86400, min: 30 },
     killSwitchPaused: { type: Boolean, default: false, index: true },
     founderLocked: { type: Boolean, default: false, index: true },
     blacklistedPayerRefs: { type: [String], default: [] },

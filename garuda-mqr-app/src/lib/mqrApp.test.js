@@ -275,6 +275,31 @@ test('createMqrApiClient handles login accessToken, 401 unauthorized, and 423 ki
 
   await assert.rejects(() => client.generateQr({ flowId: 'f1', amountMinor: 10000 }), { status: 423 })
   assert.equal(killSwitchCalled, 1)
+
+  // 503 ALL_ACCOUNTS_EXHAUSTED must NOT trigger onKillSwitch
+  let killSwitchOn503 = 0
+  const poolExhaustedClient = createMqrApiClient({
+    getBaseUrl: () => 'https://example.test',
+    getToken: () => 'jwt_123',
+    onKillSwitch: () => {
+      killSwitchOn503++
+    },
+    fetchImpl: async () => ({
+      ok: false,
+      status: 503,
+      headers: { get: () => 'application/json' },
+      json: async () => ({
+        success: false,
+        error: 'ALL_ACCOUNTS_EXHAUSTED',
+        message: 'All accounts exhausted'
+      })
+    })
+  })
+  await assert.rejects(() => poolExhaustedClient.generateQr({ flowId: 'f1', amountMinor: 10000 }), {
+    status: 503,
+    errorCode: 'ALL_ACCOUNTS_EXHAUSTED'
+  })
+  assert.equal(killSwitchOn503, 0)
 })
 
 test('Sacche Badshah whitelabel, neutral labels, and zero GARUDA/commission leakage in Operator & Manager UI', () => {
@@ -298,6 +323,11 @@ test('Sacche Badshah whitelabel, neutral labels, and zero GARUDA/commission leak
       `Found commission reference in ${filePath}`
     )
   }
+
+  const mgrApp = fs.readFileSync(path.resolve('src/panels/manager/ManagerApp.jsx'), 'utf8')
+  const admApp = fs.readFileSync(path.resolve('src/panels/admin/AdminApp.jsx'), 'utf8')
+  assert.match(mgrApp, /bindStatus === 'REVOKED'[\s\S]*handleDeviceAction\(dev\.deviceId, 'APPROVE'\)[\s\S]*Re-Approve/)
+  assert.match(admApp, /bindStatus === 'REVOKED'[\s\S]*handleDeviceAction\(d\.deviceId, 'APPROVE'\)[\s\S]*Re-Approve/)
 })
 
 test('freezeConfig deeply freezes whitelabel config and Manager/Admin API clients attach auth headers', async () => {

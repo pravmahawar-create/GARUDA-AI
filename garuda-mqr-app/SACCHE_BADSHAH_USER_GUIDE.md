@@ -120,7 +120,7 @@ System 3 levels me banta hua hai taaki kaam saaf rahe aur security leak na ho:
    - *(Note: Dynamic QR banane ke liye internet hona zaroori hai; offline me QR generate nahi hoga.)*
 
 2. **QR Share / Download Kaise Karein? (Operator App → `Session` tab)**
-   - QR screen par **5-minute ka countdown timer** chalta hai aur niche **upiId** + **Txn Ref** dikhta hai.
+   - QR screen par active session ka **upiId**, **Amount**, aur **Txn Ref** dikhta hai (session tab tak active rehta hai jab tak operator UTR submit ya session cancel na kare).
    - **`WHATSAPP SHARE`**: Seedha customer ke WhatsApp par payment details + link bhejta hai (aur share log record karta hai).
    - **`SHARE QR IMAGE`**: Phone ke share sheet (WhatsApp/Telegram) se QR image share karta hai.
    - **`DOWNLOAD QR PNG`**: Branded QR card image (`.png`) download karta hai jise aap kisi bhi WhatsApp/Telegram chat me bhej sakte hain.
@@ -172,7 +172,7 @@ Video banate waqt sirf wahi features dikhayein jo neeche **"Kya Hai"** me likhe 
 - **80% / 100% Sweep-Out Alert** aur 1-tap **`Mark Swept`**.
 - **ECDSA P-256 Hardware/WebCrypto Device Binding** + Manager/Admin **Approve / Revoke**.
 - **Team Leads ("Main Aadmi")**, **Operators** (Bound WhatsApp + PIN), aur **Saved Client Base** (Add + 1-tap select).
-- **Dynamic UPI QR** (5-min expiry), **WhatsApp Share**, **PNG Download**, aur **12-digit UTR Submission** (with **IndexedDB Offline Queue**).
+- **Dynamic UPI QR** (long-lived session — jab tak UTR submit ya cancel na ho), **WhatsApp Share**, **PNG Download**, aur **12-digit UTR Submission** (with **IndexedDB Offline Queue**).
 - **Manager UTR Reconciliation** (`Verify Credit` / `Reject`) aur **Kill Switch** (Merchant + Global).
 - **Admin Console:** Add Merchant/Flow, Add VPA, **Global Cross-Merchant Blacklist (Block & Unblock)**, **I4C/1930 Exposure Quarantine**, aur **BSA Section 63 Evidence JSON Export**.
 

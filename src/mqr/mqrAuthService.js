@@ -350,14 +350,9 @@ class MqrAuthService {
       throw new MqrAuthError(`Invalid device action "${action}"`, "INVALID_DEVICE_ACTION", 400);
     }
 
-    if (targetStatus === "BOUND" && device.bindStatus !== "BOUND") {
-      if (device.bindStatus === "REVOKED") {
-        throw new MqrAuthError(
-          `Cannot bind a REVOKED device "${deviceId}"`,
-          "DEVICE_REVOKED",
-          409
-        );
-      }
+    const prevStatus = device.bindStatus;
+
+    if (targetStatus === "BOUND" && prevStatus !== "BOUND") {
       const merchant = await this._findOne(this.merchantModel, { merchantId: device.merchantId });
       if (!merchant) {
         throw new MqrAuthError(`Merchant "${device.merchantId}" not found`, "MERCHANT_NOT_FOUND", 404);
@@ -377,7 +372,6 @@ class MqrAuthService {
       }
     }
 
-    const prevStatus = device.bindStatus;
     const updated = await this.deviceModel.findOneAndUpdate(
       { deviceId },
       { $set: { bindStatus: targetStatus } },
@@ -391,7 +385,12 @@ class MqrAuthService {
         actorType: "FOUNDER",
         actorId,
         deviceId,
-        action: targetStatus === "BOUND" ? "DEVICE_BOUND" : "DEVICE_REVOKED",
+        action:
+          targetStatus === "BOUND"
+            ? prevStatus === "REVOKED"
+              ? "DEVICE_REAPPROVED"
+              : "DEVICE_BOUND"
+            : "DEVICE_REVOKED",
         entityType: "DEVICE",
         entityId: deviceId,
         oldState: { bindStatus: prevStatus },

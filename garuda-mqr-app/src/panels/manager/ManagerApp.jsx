@@ -395,7 +395,14 @@ export default function ManagerApp() {
     setBusy(true)
     try {
       await api.approveDevice(deviceId, action)
-      showToast(`Device ${action === 'BIND' ? 'approved' : 'revoked'}`)
+      const norm = String(action || '').toUpperCase()
+      showToast(
+        norm === 'APPROVE'
+          ? 'Device re-approved'
+          : norm === 'BIND'
+            ? 'Device approved'
+            : 'Device revoked'
+      )
       await refreshAll()
     } catch (err) {
       showToast(err?.message || 'Device update failed')
@@ -1846,6 +1853,16 @@ export default function ManagerApp() {
                           Approve
                         </button>
                       )}
+                      {dev.bindStatus === 'REVOKED' && (
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          disabled={busy}
+                          onClick={() => handleDeviceAction(dev.deviceId, 'APPROVE')}
+                        >
+                          Re-Approve
+                        </button>
+                      )}
                       {dev.bindStatus !== 'REVOKED' && (
                         <button
                           type="button"
@@ -2150,7 +2167,7 @@ export default function ManagerApp() {
               background: 'var(--bg, #fff)',
               display: 'flex',
               flexDirection: 'column',
-              padding: 16,
+              padding: 'calc(env(safe-area-inset-top, 0px) + 16px) 16px max(28px, calc(env(safe-area-inset-bottom, 0px) + 20px))',
               boxSizing: 'border-box'
             }}
             onClick={(e) => e.stopPropagation()}

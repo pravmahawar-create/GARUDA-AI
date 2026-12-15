@@ -227,6 +227,30 @@ test("3-Tier MQR: Manager Panel auth, merchant isolation, zero commission leakag
     assert.equal(revAttempt.status, 403);
     assert.equal(revAttempt.data.error, "OPERATOR_REVOKED");
 
+    // 9b. Manager can re-approve a REVOKED device -> BOUND (with DEVICE_REAPPROVED audit log)
+    await collections.deviceModel.create({
+      deviceId: "DEV-REVOKED-1",
+      operatorId: "OP-101",
+      merchantId: "m_raipur_dev",
+      hardwareFingerprint: "fp_rev_1",
+      devicePublicKeyOrSecretHash: "sec_rev_1",
+      bindStatus: "REVOKED"
+    });
+    const mgrReapprove = await requestJson(baseUrl, "/api/mqr/manager/devices/DEV-REVOKED-1/approve", {
+      method: "POST",
+      headers: mgrHeaders,
+      body: { action: "APPROVE" }
+    });
+    assert.equal(mgrReapprove.status, 200);
+    assert.equal(mgrReapprove.data.device.bindStatus, "BOUND");
+    const audAfterReapprove = await requestJson(baseUrl, "/api/mqr/admin/audit?merchantId=m_raipur_dev");
+    assert.ok(
+      (audAfterReapprove.data.events || []).some(
+        (l) => l.deviceId === "DEV-REVOKED-1" && l.action === "DEVICE_REAPPROVED"
+      ),
+      "Audit log must record DEVICE_REAPPROVED"
+    );
+
     // 10. Rotating managerId immediately invalidates old Manager JWT
     const rotateRes = await requestJson(baseUrl, "/api/mqr/admin/merchants", {
       method: "POST",
