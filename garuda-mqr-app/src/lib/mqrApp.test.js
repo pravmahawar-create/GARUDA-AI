@@ -569,3 +569,21 @@ test('AdminApp and ManagerApp wire keyboard scroll and ManagerApp auto-scrolls A
     'ManagerApp Ask Your Agent auto-scroll useEffect must watch open, thread, messages length, and loading state'
   )
 })
+
+test('Capacitor Live Server Mode is configured with Render /operator URL and branded offline.html', () => {
+  const capConfigPath = path.resolve('capacitor.config.json')
+  const offlinePath = path.resolve('public/offline.html')
+  assert.equal(fs.existsSync(capConfigPath), true, 'capacitor.config.json must exist')
+  assert.equal(fs.existsSync(offlinePath), true, 'public/offline.html must exist')
+
+  const capConfig = JSON.parse(fs.readFileSync(capConfigPath, 'utf8'))
+  assert.equal(capConfig.server?.url, 'https://garuda-ai-xfif.onrender.com/operator')
+  assert.equal(capConfig.server?.cleartext, false)
+  assert.deepEqual(capConfig.server?.allowNavigation, ['garuda-ai-xfif.onrender.com'])
+  assert.equal(capConfig.server?.errorPath, 'offline.html')
+
+  const offlineHtml = fs.readFileSync(offlinePath, 'utf8')
+  assert.equal(/garuda/i.test(offlineHtml.replace('https://garuda-ai-xfif.onrender.com/operator', '')), false, 'offline.html must have zero GARUDA branding')
+  assert.ok(offlineHtml.includes('Sacche Badshah'), 'offline.html must include Sacche Badshah branding')
+  assert.ok(offlineHtml.includes('https://garuda-ai-xfif.onrender.com/operator'), 'offline.html retry must target Render /operator')
+})

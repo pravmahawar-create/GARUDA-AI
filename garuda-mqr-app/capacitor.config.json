@@ -1,5 +1,13 @@
 {
   "appId": "com.sacchebadshah.pay",
   "appName": "Sacche Badshah",
-  "webDir": "dist"
+  "webDir": "dist",
+  "server": {
+    "url": "https://garuda-ai-xfif.onrender.com/operator",
+    "cleartext": false,
+    "allowNavigation": [
+      "garuda-ai-xfif.onrender.com"
+    ],
+    "errorPath": "offline.html"
+  }
 }

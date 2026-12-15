@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#FAF8F4" />
+    <title>Sacche Badshah — Offline</title>
+    <style>
+      *, *::before, *::after {
+        box-sizing: border-box;
+        -webkit-tap-highlight-color: transparent;
+        -webkit-touch-callout: none;
+        user-select: none;
+      }
+      html, body {
+        margin: 0;
+        padding: 0;
+        height: 100dvh;
+        overflow: hidden;
+        overscroll-behavior: none;
+        background: #FAF8F4;
+        color: #1E242B;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      }
+      .wrap {
+        height: 100dvh;
+        max-width: 500px;
+        margin: 0 auto;
+        padding: 24px 20px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+      }
+      .card {
+        width: 100%;
+        background: #FFFFFF;
+        border: 1px solid #E5E0D8;
+        border-radius: 18px;
+        padding: 28px 22px;
+        text-align: center;
+        box-shadow: 0 8px 24px rgba(30, 36, 43, 0.06);
+      }
+      .badge {
+        display: inline-block;
+        padding: 6px 12px;
+        border-radius: 999px;
+        background: #E6F2EE;
+        color: #1F6E58;
+        font-size: 12px;
+        font-weight: 700;
+        letter-spacing: 0.03em;
+        margin-bottom: 16px;
+      }
+      .icon {
+        width: 56px;
+        height: 56px;
+        margin: 0 auto 14px;
+        border-radius: 50%;
+        background: #E6F2EE;
+        color: #1F6E58;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 26px;
+        font-weight: 700;
+      }
+      h1 {
+        margin: 0 0 10px;
+        font-size: 20px;
+        line-height: 1.3;
+        color: #1E242B;
+      }
+      p {
+        margin: 0 0 22px;
+        font-size: 14px;
+        line-height: 1.55;
+        color: #5E6873;
+      }
+      .btn {
+        width: 100%;
+        border: 0;
+        border-radius: 12px;
+        background: #1F6E58;
+        color: #FFFFFF;
+        font-size: 15px;
+        font-weight: 700;
+        padding: 14px 18px;
+        cursor: pointer;
+        transition: transform 0.16s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.16s ease;
+      }
+      .btn:active {
+        transform: scale(0.975);
+      }
+      .btn:disabled {
+        opacity: 0.7;
+      }
+      .status {
+        margin-top: 12px;
+        min-height: 18px;
+        font-size: 12px;
+        color: #5E6873;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="wrap">
+      <section class="card" aria-live="polite">
+        <div class="badge">Sacche Badshah</div>
+        <div class="icon" aria-hidden="true">!</div>
+        <h1>Internet Connect Karein</h1>
+        <p>
+          Server se connection nahi ho paya. Apna mobile data ya Wi-Fi check karein aur dubara koshish karein.
+        </p>
+        <button id="retryBtn" class="btn" type="button">Retry / Dubara Koshish Karein</button>
+        <div id="statusText" class="status"></div>
+      </section>
+    </main>
+    <script>
+      (function () {
+        var TARGET_URL = 'https://garuda-ai-xfif.onrender.com/operator';
+        var btn = document.getElementById('retryBtn');
+        var status = document.getElementById('statusText');
+
+        function retryNow() {
+          btn.disabled = true;
+          btn.textContent = 'Connecting...';
+          status.textContent = 'Server se connect ho raha hai...';
+          window.location.replace(TARGET_URL);
+        }
+
+        btn.addEventListener('click', retryNow);
+        window.addEventListener('online', retryNow);
+      })();
+    </script>
+  </body>
+</html>
