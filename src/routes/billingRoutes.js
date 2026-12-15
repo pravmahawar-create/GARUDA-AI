@@ -1,5 +1,11 @@
 const express = require("express");
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const crypto = require("crypto");
+const { execFile } = require("child_process");
 const multer = require("multer");
+const { MsEdgeTTS, OUTPUT_FORMAT } = require("msedge-tts");
 const { generateAnswer, isLLMConfigured } = require("../rag/llmAdapter");
 const { transcribeAudio, MODEL } = require("../services/speechService");
 const BillingCustomer = require("../models/BillingCustomer");
@@ -7,8 +13,33 @@ const BillingInvoice = require("../models/BillingInvoice");
 const BillingPayment = require("../models/BillingPayment");
 const BillingCompany = require("../models/BillingCompany");
 const connectDB = require("../database/db");
+const { requireAuthenticatedContext } = require("../middleware/founderAuthHelper");
 
 const router = express.Router();
+
+function safeTokenMatch(a, b) {
+  if (!a || !b) return false;
+  const ah = crypto.createHash("sha256").update(String(a)).digest();
+  const bh = crypto.createHash("sha256").update(String(b)).digest();
+  return crypto.timingSafeEqual(ah, bh);
+}
+
+function requireBillingAuth(req, res, next) {
+  const deviceSecret = process.env.GARUDA_BILLING_DEVICE_TOKEN;
+  const authHeader = String((req.headers && req.headers.authorization) || "").trim();
+  const bearer = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+  if (deviceSecret && bearer && safeTokenMatch(bearer, deviceSecret)) {
+    req.garudaContext = {
+      actorType: "billing_device",
+      deviceId: String((req.headers && req.headers["x-garuda-device-id"]) || "mobile"),
+      role: "billing_client"
+    };
+    return next();
+  }
+  return requireAuthenticatedContext(req, res, next);
+}
+
+router.use(requireBillingAuth);
 
 const STT_ALLOWED_MIME = new Set(["audio/webm","audio/wav","audio/mpeg","audio/mp3","audio/ogg","audio/x-wav","audio/mp4","video/webm"]);
 const sttUpload = multer({
@@ -22,30 +53,50 @@ const sttUpload = multer({
   }
 });
 
-const VOICE_SYSTEM_PROMPT = `You are Garuda, the billing assistant for a cement + steel (loha-cement) business in India. The user speaks Hindi/Hinglish. Parse their spoken command into STRICT JSON only. No markdown, no extra text.
+const VOICE_SYSTEM_PROMPT = `You are Swara, an intelligent, warm, sharp Hindi/Hinglish billing & business assistant for an Indian Sariya (TMT Steel) & Cement trading business (GARUDA Billing).
+The user speaks natural Hindi/Hinglish. Use the provided conversation context (activeDraft, recentTurns, lastCustomer, knownCustomers, stockSummary) to resolve pronouns ("unka", "isme", "wahi", "uska") and understand multi-turn intent.
+Return STRICT JSON only. No markdown, no extra text.
 
 Indian number words: hazaar/hajar=1000, lakh/lac=100000, rupaye/rupiye=rupees.
 
 Intents:
-1. CREATE_BILL — user wants to create a bill. Detect customer name (often after "ke naam"), items (name, quantity, unit, rate), and transport (vehicleNo, driverName, driverMobile, site, freight, loading, unloading). Units: bag, kg, quintal, ton, piece, truck. Products: cement, sariya/sariya/sariya=steel rod, tmt, steel, sand, bricks.
-2. QUERY_OUTSTANDING — user asks how much a customer owes (e.g. "Ramesh ka kitna baki hai", "kitna lena hai").
-3. QUERY_DELIVERY — user asks about a delivery/vehicle/driver.
-4. QUERY_REPORT — general sales/business question.
-5. CLARIFY — if the command is ambiguous or incomplete.
+1. CREATE_BILL — user wants to create a bill. Detect customer name, items (name, qty, unit, rate), billType ("gst"|"kaccha"), gstin, and transport (vehicleNo, driverName, site, freight). Units: bag, kg, quintal, ton, piece, truck. Sariya sizes like 8mm/10mm/12mm become "8mm TMT Steel", "10mm TMT Steel", "12mm TMT Steel".
+2. ADD_ITEM — activeDraft already exists and user says "isme ... bhi jod do", "aur ... add karo". Return {"intent":"add_item","items":[{"name":"","qty":0,"unit":"bag","rate":0}]}.
+3. UPDATE_DRAFT — activeDraft exists and user changes customer, rate, qty, or billType. Return {"intent":"update_draft","customer":{"name":""},"items":[{"name":"","qty":0,"unit":"bag","rate":0}],"billType":"gst"|"kaccha"}.
+4. BATCH_INVOICES — multiple bills split across parties.
+5. DELETE_INVOICE — delete saved bill by number.
+6. QUERY_OUTSTANDING — how much a customer owes.
+7. PARTY_DETAILS — full details, bills, hisab of a party.
+8. KHATA_QUERY — ledger/khata of a party or firm.
+9. STOCK_ENTRY — add/subtract/set stock.
+10. STOCK_QUERY — check stock quantity.
+11. SALES_SUMMARY — user asks "aaj ki bikri", "total kitna lena baki hai", "kitne bills bane", "business summary".
+12. SUMMARY_QUERY — user asks "abhi tak kya add hua", "draft dikhao", "total kitna hua".
+13. NAVIGATE — open a screen (#/, #/bill, #/invoices, #/customers, #/payments, #/stock, #/reports, #/orders, #/vehicles, #/settings).
+14. GREETING / HELP / BUSINESS_QA — natural greeting ("namaste", "hi swara"), capability question, or Sariya/Cement rate/weight calculation. Include a warm, concise, intelligent Hindi/Hinglish "reply" (1-2 sentences, zero robotic phrasing).
+15. CLARIFY — if genuinely ambiguous, ask a specific, helpful, context-aware question in "message" (natural Hindi/Hinglish).
 
 Rules:
 - Output numbers as digits.
-- Normalize item names to lowercase English.
-- NEVER invent an item rate. If rate not mentioned, rate=0.
-- If customer name not clearly present, customer.name="" and customer.phone="".
-- Transport fields only when mentioned.
+- NEVER invent a customer, item, quantity, or rate not mentioned in utterance or context.
+- If rate not mentioned, rate=0.
+- Always keep "reply" / "message" natural, polite, and specific to Sariya & Cement trading.
 
 Output shape:
-{"intent":"create_bill","customer":{"name":"","mobile":""},"items":[{"name":"","qty":0,"unit":"bag","rate":0}],"transport":{"vehicleNo":"","driverName":"","driverMobile":"","site":"","freight":0,"loading":0,"unloading":0}}
+{"intent":"create_bill","customer":{"name":"","mobile":""},"items":[{"name":"","qty":0,"unit":"bag","rate":0}],"billType":"gst"|"kaccha","transport":{"vehicleNo":"","driverName":"","driverMobile":"","site":"","freight":0}}
+{"intent":"add_item","items":[{"name":"","qty":0,"unit":"bag","rate":0}]}
+{"intent":"update_draft","customer":{"name":""},"rate":0,"qty":0,"billType":""}
+{"intent":"batch_invoices","parties":[""],"targetAmount":500000,"billType":"gst","startDate":"","endDate":"","vehicleCount":3,"vehicleNos":[],"invoiceCount":0,"product":"","rate":0,"unit":"kg"}
+{"intent":"delete_invoice","invoiceNo":"0005"}
 {"intent":"query_outstanding","customerName":""}
-{"intent":"query_delivery","query":""}
-{"intent":"query_report","query":""}
-{"intent":"clarify","message":""}`;
+{"intent":"party_details","customerName":""}
+{"intent":"khata_query","customerName":""}
+{"intent":"sales_summary","scope":"today"|"all"}
+{"intent":"summary_query"}
+{"intent":"navigate","route":"#/stock","label":"Stock"}
+{"intent":"greeting","reply":"..."}
+{"intent":"business_qa","reply":"..."}
+{"intent":"clarify","message":"..."}`;
 
 function extractJson(text) {
   if (!text) return null;
@@ -63,6 +114,8 @@ function extractJson(text) {
 router.post("/voice", async (req, res) => {
   try {
     const text = String(req.body && req.body.text || "").trim();
+    const contextObj = (req.body && req.body.context) || {};
+    const contextStr = Object.keys(contextObj).length ? JSON.stringify(contextObj).slice(0, 2000) : "";
     if (!text) {
       return res.status(400).json({ success: false, message: "text required" });
     }
@@ -75,7 +128,7 @@ router.post("/voice", async (req, res) => {
     }
     const result = await generateAnswer({
       query: text,
-      context: "",
+      context: contextStr,
       systemPrompt: VOICE_SYSTEM_PROMPT,
       metadata: { capability: "billing_voice_parse" }
     });
@@ -90,6 +143,73 @@ router.post("/voice", async (req, res) => {
     return res.json({ success: true, parsed });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });
+  }
+});
+
+async function synthesizeSwaraBuffer(text) {
+  const safeText = String(text || "").trim().slice(0, 500);
+  if (!safeText) throw new Error("text required");
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "garuda-swara-"));
+  const outFile = path.join(tempDir, "audio.mp3");
+  try {
+    try {
+      const tts = new MsEdgeTTS();
+      await tts.setMetadata("hi-IN-SwaraNeural", OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
+      await tts.toFile(tempDir, safeText);
+      if (fs.existsSync(outFile) && fs.statSync(outFile).size > 200) {
+        return fs.readFileSync(outFile);
+      }
+    } catch {
+      // Fallback to Python edge-tts CLI when msedge-tts WebSocket token is rejected (403)
+    }
+    await new Promise((resolve, reject) => {
+      execFile(
+        "edge-tts",
+        ["--voice", "hi-IN-SwaraNeural", "--text", safeText, "--write-media", outFile],
+        { timeout: 10000 },
+        (err) => (err ? reject(err) : resolve())
+      );
+    });
+    if (fs.existsSync(outFile) && fs.statSync(outFile).size > 200) {
+      return fs.readFileSync(outFile);
+    }
+    throw new Error("Empty Swara TTS output");
+  } finally {
+    try { fs.rmSync(tempDir, { recursive: true, force: true }); } catch {}
+  }
+}
+
+router.post("/tts", async (req, res) => {
+  try {
+    const text = String((req.body && req.body.text) || "").trim();
+    if (!text) return res.status(400).json({ success: false, message: "text required" });
+    const buf = await synthesizeSwaraBuffer(text);
+    res.set({
+      "Content-Type": "audio/mpeg",
+      "Content-Length": buf.length,
+      "X-Garuda-Voice": "hi-IN-SwaraNeural",
+      "Cache-Control": "no-store"
+    });
+    return res.send(buf);
+  } catch (error) {
+    return res.status(502).json({ success: false, message: error.message });
+  }
+});
+
+router.get("/tts", async (req, res) => {
+  try {
+    const text = String((req.query && req.query.text) || "").trim();
+    if (!text) return res.status(400).json({ success: false, message: "text required" });
+    const buf = await synthesizeSwaraBuffer(text);
+    res.set({
+      "Content-Type": "audio/mpeg",
+      "Content-Length": buf.length,
+      "X-Garuda-Voice": "hi-IN-SwaraNeural",
+      "Cache-Control": "public, max-age=3600"
+    });
+    return res.send(buf);
+  } catch (error) {
+    return res.status(502).json({ success: false, message: error.message });
   }
 });
 
