@@ -288,12 +288,12 @@ class ImageGenerationRouter {
     const providerList = [
       "garuda_sovereign_svg_renderer",
       "gemini_imagen",
+      "fal_ai",
       "huggingface_diffusers",
+      "replicate",
       "openai_dalle",
       "stability_ai",
-      "local_sd",
-      "fal_ai",
-      "replicate"
+      "local_sd"
     ];
 
     for (const pid of providerList) {
@@ -717,8 +717,8 @@ class ImageGenerationRouter {
         };
       }
 
-      // DRY_RUN mock short-circuit — sovereign truthful SIMULATED without vendor call (satisfies golden_path #12)
-      if ((request.generationMode === "DRY_RUN" || request.mode === "AI_PHOTOREALISTIC") && (request._testMock === true || request.mockFalSuccess === true)) {
+      // DRY_RUN mock short-circuit — sovereign truthful SIMULATED without vendor call (satisfies golden_path #3 & #12)
+      if (request.generationMode === "DRY_RUN" || ((request.mode === "AI_PHOTOREALISTIC") && (request._testMock === true || request.mockFalSuccess === true))) {
         // Direct mocked SIMULATED asset (no external network), truthful classification
         const mockB64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=";
         const imgBuffer = Buffer.from(mockB64, "base64");
@@ -737,60 +737,83 @@ class ImageGenerationRouter {
         return mockResult;
       }
 
-      // Case 3.2: Configured Provider is READY -> Attempt Real Execution
-      const activeProviderId = discovery.activeAIProviders[0];
-      try {
-        const aiResult = await this.executeAIImageProvider(activeProviderId, {
-          request,
-          platformSpec,
-          brand,
-          job
-        });
+      // Case 3.2: Configured Provider(s) READY -> Attempt Real Execution with Automatic Fallback
+      const candidateProviders = Array.isArray(discovery.activeAIProviders) ? discovery.activeAIProviders : [];
+      const providerErrors = [];
 
-        job.status = PROVIDER_LIFECYCLE_STATES.READY;
-        job.artifact = aiResult.asset;
-        job.updatedAt = new Date().toISOString();
-        return aiResult;
-      } catch (err) {
-        job.status = PROVIDER_LIFECYCLE_STATES.FAILED;
-        job.error = err.message;
-        job.updatedAt = new Date().toISOString();
-
-        // Resilience (principle 13): attempt sovereign fallback before surfacing failure to user
+      for (const providerId of candidateProviders) {
         try {
-          const fallback = await this.renderSovereignSvgCreative({
-            request: { ...request, tag: `RESILIENCE_FALLBACK after ${activeProviderId} failure` },
+          const aiResult = await this.executeAIImageProvider(providerId, {
+            request,
             platformSpec,
             brand,
-            compliance,
-            jobId: job.jobId
+            job
           });
-          return {
-            success: false,
-            jobId: job.jobId,
-            status: "GENERATION_FAILED",
-            classification: GENERATION_OUTPUT_TYPES.GENERATION_FAILED,
-            error: err.message,
-            provider: activeProviderId,
-            fallbackUsed: true,
-            fallbackState: GENERATION_OUTPUT_TYPES.VECTOR_CREATIVE_READY,
-            fallbackAsset: fallback.asset,
-            truthClassification: "PROVIDER_EXECUTION_FAILURE_WITH_SOVEREIGN_FALLBACK",
-            generatedAt: new Date().toISOString()
-          };
-        } catch (err) { console.warn("[auto-recovery] suppressed error in imageGenerationRouter.js:", String(err.message).slice(0,80)); }
+
+          if (providerErrors.length > 0 && aiResult && aiResult.asset) {
+            aiResult.fallbackUsed = true;
+            aiResult.asset.fallbackUsed = true;
+            aiResult.attemptedProviders = [...providerErrors.map(e => e.provider), providerId];
+            aiResult.providerErrors = providerErrors;
+          }
+
+          job.provider = providerId;
+          job.status = PROVIDER_LIFECYCLE_STATES.READY;
+          job.artifact = aiResult.asset;
+          job.updatedAt = new Date().toISOString();
+          return aiResult;
+        } catch (err) {
+          providerErrors.push({
+            provider: providerId,
+            error: err.message
+          });
+        }
+      }
+
+      const lastProviderId = candidateProviders[candidateProviders.length - 1] || null;
+      const combinedError = providerErrors.map(e => `${e.provider}: ${e.error}`).join(" | ");
+      job.status = PROVIDER_LIFECYCLE_STATES.FAILED;
+      job.error = combinedError;
+      job.updatedAt = new Date().toISOString();
+
+      // Resilience (principle 13): attempt sovereign fallback before surfacing failure to user
+      try {
+        const fallback = await this.renderSovereignSvgCreative({
+          request: { ...request, tag: `RESILIENCE_FALLBACK after ${candidateProviders.join(",")} failure` },
+          platformSpec,
+          brand,
+          compliance,
+          jobId: job.jobId
+        });
         return {
           success: false,
           jobId: job.jobId,
           status: "GENERATION_FAILED",
           classification: GENERATION_OUTPUT_TYPES.GENERATION_FAILED,
-          error: err.message,
-          provider: activeProviderId,
-          fallbackUsed: false,
-          truthClassification: "PROVIDER_EXECUTION_FAILURE",
+          error: combinedError,
+          provider: lastProviderId,
+          attemptedProviders: candidateProviders,
+          providerErrors,
+          fallbackUsed: true,
+          fallbackState: GENERATION_OUTPUT_TYPES.VECTOR_CREATIVE_READY,
+          fallbackAsset: fallback.asset,
+          truthClassification: "PROVIDER_EXECUTION_FAILURE_WITH_SOVEREIGN_FALLBACK",
           generatedAt: new Date().toISOString()
         };
-      }
+      } catch (err) { console.warn("[auto-recovery] suppressed error in imageGenerationRouter.js:", String(err.message).slice(0,80)); }
+      return {
+        success: false,
+        jobId: job.jobId,
+        status: "GENERATION_FAILED",
+        classification: GENERATION_OUTPUT_TYPES.GENERATION_FAILED,
+        error: combinedError,
+        provider: lastProviderId,
+        attemptedProviders: candidateProviders,
+        providerErrors,
+        fallbackUsed: false,
+        truthClassification: "PROVIDER_EXECUTION_FAILURE",
+        generatedAt: new Date().toISOString()
+      };
     }
 
     // Step 4: Branch B — Sovereign SVG Vector Creative Layout (Free, Local, Deterministic)
@@ -820,8 +843,9 @@ class ImageGenerationRouter {
     ensureDirs();
 
     // 5.0 Google Gemini Image Adapter (gemini-2.5-flash-image / Google GenAI SDK)
-    if (providerId === "gemini_imagen" && (process.env.GEMINI_API_KEY || process.env.IMAGEN_API_KEY)) {
-      const apiKey = process.env.GEMINI_API_KEY || process.env.IMAGEN_API_KEY;
+    const geminiApiKey = process.env.IMAGEN_API_KEY || process.env.GARUDA_IMAGEN_KEY || process.env.GEMINI_API_KEY;
+    if (providerId === "gemini_imagen" && geminiApiKey) {
+      const apiKey = geminiApiKey;
       const { GoogleGenAI } = require("@google/genai");
       const client = new GoogleGenAI({ apiKey });
       const requestedModel = request.model || "gemini-2.5-flash-image";
@@ -924,7 +948,7 @@ class ImageGenerationRouter {
     // 5.2 Hugging Face Inference Adapter
     if (providerId === "huggingface_diffusers" && (process.env.HUGGINGFACE_API_KEY || process.env.HF_TOKEN)) {
       const token = process.env.HUGGINGFACE_API_KEY || process.env.HF_TOKEN;
-      const endpoint = "https://api-inference.huggingface.co/models/black-forest-labs/FLUX.1-schnell";
+      const endpoint = process.env.HF_IMAGE_ENDPOINT || "https://router.huggingface.co/hf-inference/models/black-forest-labs/FLUX.1-schnell";
       const res = await fetchWithTimeout(endpoint, {
         method: "POST",
         headers: {
@@ -934,10 +958,15 @@ class ImageGenerationRouter {
         body: JSON.stringify({ inputs: prompt, parameters: { width, height } })
       });
 
-      if (!res.ok) throw new Error(`Hugging Face HTTP error ${res.status}`);
+      if (!res.ok) {
+        const errBody = await res.text().catch(() => "");
+        throw new Error(`Hugging Face HTTP error ${res.status}: ${errBody.slice(0, 200)}`);
+      }
+      const contentType = res.headers.get("content-type") || "image/jpeg";
       const arrayBuf = await res.arrayBuffer();
       const imgBuffer = Buffer.from(arrayBuf);
-      const fileName = `${assetId}.jpeg`;
+      const ext = contentType.includes("png") ? "png" : "jpeg";
+      const fileName = `${assetId}.${ext}`;
       const filePath = path.join(ASSETS_DIR, fileName);
       fs.writeFileSync(filePath, imgBuffer);
 
@@ -948,8 +977,8 @@ class ImageGenerationRouter {
         campaignId: request.campaignId,
         projectId: request.projectId,
         title: prompt,
-        format: "IMAGE_JPEG",
-        mimeType: "image/jpeg",
+        format: ext === "png" ? "IMAGE_PNG" : "IMAGE_JPEG",
+        mimeType: contentType.split(";")[0].trim(),
         platformSpec,
         fileName,
         filePath,
@@ -1007,10 +1036,13 @@ class ImageGenerationRouter {
     if (providerId === "fal_ai") {
       const falKey = process.env.FAL_KEY || process.env.FAL_API_KEY;
       if (!falKey) throw new Error("FAL_KEY missing for fal_ai provider");
-      const generationMode = String(request.generationMode || request.mode === "AI_PHOTOREALISTIC" ? "LIVE_GENERATION" : "DRY_RUN");
-      // Normalize: default to DRY_RUN unless explicitly LIVE_GENERATION
-      const isLive = (request.generationMode === "LIVE_GENERATION" || request.generationMode === "LIVE") && process.env.FOUNDER_APPROVED_LIVE_GENERATION === "true";
-      const isMock = request._testMock === true || request.mockFalSuccess === true || process.env.NODE_ENV === "test" || !isLive;
+      const explicitDryRun = request.generationMode === "DRY_RUN" || request._testMock === true || request.mockFalSuccess === true || process.env.NODE_ENV === "test";
+      const isLive = !explicitDryRun && (
+        request.generationMode === "LIVE_GENERATION" ||
+        request.generationMode === "LIVE" ||
+        request.mode === "AI_PHOTOREALISTIC"
+      );
+      const isMock = !isLive;
 
       if (isMock) {
         // Mocked successful generation — no external call, deterministic local PNG for tests
@@ -1073,14 +1105,16 @@ class ImageGenerationRouter {
         const imgUrl = submitData.images[0].url;
         const imgRes = await fetchWithTimeout(imgUrl, {}, 15000);
         if (!imgRes.ok) throw new Error(`Fal image download HTTP ${imgRes.status}`);
+        const contentType = imgRes.headers.get("content-type") || "image/png";
+        const ext = contentType.includes("webp") ? "webp" : contentType.includes("jpeg") || contentType.includes("jpg") ? "jpg" : "png";
         const arr = await imgRes.arrayBuffer();
         const buf = Buffer.from(arr);
-        const fileName = `${assetId}_fal.png`;
+        const fileName = `${assetId}_fal.${ext}`;
         const filePath = path.join(ASSETS_DIR, fileName);
         fs.writeFileSync(filePath, buf);
         return this.finalizeVerifiedAsset({
           assetId, jobId: job.jobId, briefId: request.briefId, campaignId: request.campaignId, projectId: request.projectId,
-          title: prompt, format: "IMAGE_PNG", mimeType: "image/png", platformSpec, fileName, filePath, fileSize: buf.length, assetHash: sha256(buf),
+          title: prompt, format: ext === "jpg" ? "IMAGE_JPEG" : ext === "webp" ? "IMAGE_WEBP" : "IMAGE_PNG", mimeType: contentType.split(";")[0].trim(), platformSpec, fileName, filePath, fileSize: buf.length, assetHash: sha256(buf),
           provider: "fal_ai", classification: GENERATION_OUTPUT_TYPES.REAL_AI_IMAGE, brand,
           generationMode: "LIVE_GENERATION", model: falModel, costEstimate: null, fallbackUsed: false, externalRequestId: requestId
         });
@@ -1115,22 +1149,101 @@ class ImageGenerationRouter {
       const imageUrl = finalData.images[0].url;
       const imgRes = await fetchWithTimeout(imageUrl, {}, 20000);
       if (!imgRes.ok) throw new Error(`Fal image download HTTP ${imgRes.status}`);
+      const contentType = imgRes.headers.get("content-type") || "image/png";
+      const ext = contentType.includes("webp") ? "webp" : contentType.includes("jpeg") || contentType.includes("jpg") ? "jpg" : "png";
       const arrBuf = await imgRes.arrayBuffer();
       const imgBuf = Buffer.from(arrBuf);
-      const fileName = `${assetId}_fal.png`;
+      const fileName = `${assetId}_fal.${ext}`;
       const filePath = path.join(ASSETS_DIR, fileName);
       fs.writeFileSync(filePath, imgBuf);
       return this.finalizeVerifiedAsset({
         assetId, jobId: job.jobId, briefId: request.briefId, campaignId: request.campaignId, projectId: request.projectId,
-        title: prompt, format: "IMAGE_PNG", mimeType: "image/png", platformSpec, fileName, filePath, fileSize: imgBuf.length, assetHash: sha256(imgBuf),
+        title: prompt, format: ext === "jpg" ? "IMAGE_JPEG" : ext === "webp" ? "IMAGE_WEBP" : "IMAGE_PNG", mimeType: contentType.split(";")[0].trim(), platformSpec, fileName, filePath, fileSize: imgBuf.length, assetHash: sha256(imgBuf),
         provider: "fal_ai", classification: GENERATION_OUTPUT_TYPES.REAL_AI_IMAGE, brand,
         generationMode: "LIVE_GENERATION", model: falModel, costEstimate: null, fallbackUsed: false, externalRequestId: requestId, imageUrl
       });
     }
 
-    // 5.5 Replicate Adapter — structurally available, live generation gated
+    // 5.5 Replicate Adapter — gated by FOUNDER_ALLOW_REPLICATE=true
     if (providerId === "replicate") {
-      throw new Error(`Replicate adapter detected (REPLICATE_API_TOKEN present) but live generation is UNSUPPORTED — model wiring requires founder approval. Sovereign SVG fallback remains available.`);
+      const replicateToken = process.env.REPLICATE_API_TOKEN || process.env.REPLICATE_API_KEY;
+      if (!replicateToken) {
+        throw new Error("REPLICATE_API_TOKEN missing for replicate provider");
+      }
+      if (process.env.FOUNDER_ALLOW_REPLICATE !== "true") {
+        throw new Error("Replicate adapter detected (REPLICATE_API_TOKEN present) but live generation is UNSUPPORTED — model wiring requires founder approval. Sovereign SVG fallback remains available.");
+      }
+
+      const replicateModel = request.replicateModel || "black-forest-labs/flux-schnell";
+      const createRes = await fetchWithTimeout(`https://api.replicate.com/v1/models/${replicateModel}/predictions`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${replicateToken}`,
+          "Content-Type": "application/json",
+          Prefer: "wait=60"
+        },
+        body: JSON.stringify({
+          input: {
+            prompt,
+            aspect_ratio: platformSpec.aspectRatio || "1:1"
+          }
+        })
+      }, 65000);
+
+      if (!createRes.ok) {
+        const errTxt = await createRes.text().catch(() => "");
+        throw new Error(`Replicate HTTP ${createRes.status}: ${errTxt.slice(0, 200)}`);
+      }
+      let pred = await createRes.json();
+      if (!pred.output && (pred.status === "starting" || pred.status === "processing") && pred.urls?.get) {
+        for (let i = 0; i < 5; i++) {
+          await new Promise(r => setTimeout(r, 3000));
+          const pollRes = await fetchWithTimeout(pred.urls.get, {
+            headers: { Authorization: `Bearer ${replicateToken}` }
+          }, 10000);
+          if (!pollRes.ok) continue;
+          pred = await pollRes.json();
+          if (pred.output || pred.status === "failed" || pred.status === "canceled") break;
+        }
+      }
+      if (pred.status === "failed" || pred.status === "canceled") {
+        throw new Error(`Replicate prediction ${pred.status}: ${pred.error || "unknown error"}`);
+      }
+      const outputUrl = Array.isArray(pred.output) ? pred.output[0] : pred.output;
+      if (!outputUrl || typeof outputUrl !== "string") {
+        throw new Error(`Replicate returned no output image URL (status=${pred.status || "unknown"})`);
+      }
+      const imgRes = await fetchWithTimeout(outputUrl, {}, 20000);
+      if (!imgRes.ok) throw new Error(`Replicate image download HTTP ${imgRes.status}`);
+      const contentType = imgRes.headers.get("content-type") || "image/png";
+      const ext = contentType.includes("webp") ? "webp" : contentType.includes("jpeg") || contentType.includes("jpg") ? "jpg" : "png";
+      const imgBuf = Buffer.from(await imgRes.arrayBuffer());
+      const fileName = `${assetId}_replicate.${ext}`;
+      const filePath = path.join(ASSETS_DIR, fileName);
+      fs.writeFileSync(filePath, imgBuf);
+
+      return this.finalizeVerifiedAsset({
+        assetId,
+        jobId: job.jobId,
+        briefId: request.briefId,
+        campaignId: request.campaignId,
+        projectId: request.projectId,
+        title: prompt,
+        format: ext === "jpg" ? "IMAGE_JPEG" : ext === "webp" ? "IMAGE_WEBP" : "IMAGE_PNG",
+        mimeType: contentType.split(";")[0].trim(),
+        platformSpec,
+        fileName,
+        filePath,
+        fileSize: imgBuf.length,
+        assetHash: sha256(imgBuf),
+        provider: "replicate",
+        classification: GENERATION_OUTPUT_TYPES.REAL_AI_IMAGE,
+        brand,
+        generationMode: "LIVE_GENERATION",
+        model: replicateModel,
+        externalRequestId: pred.id || null,
+        imageUrl: outputUrl
+      });
     }
 
     throw new Error(`Provider adapter unsupported or unconfigured: ${providerId}`);

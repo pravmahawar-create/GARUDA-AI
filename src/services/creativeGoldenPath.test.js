@@ -290,3 +290,212 @@ describe("GARUDA Creative HTTP Golden Path — POST /api/creative/generate", () 
     assert.ok(!JSON.stringify(getData).includes(process.env.FAL_KEY || "secret"));
   });
 });
+
+describe("GARUDA ImageGenerationRouter — AI_PHOTOREALISTIC Provider Fallback", () => {
+  it("15. Automatically falls back across gemini_imagen -> fal_ai -> huggingface_diffusers -> replicate on failure", async () => {
+    const { ImageGenerationRouter } = require("./imageGenerationRouter");
+    const router = new ImageGenerationRouter();
+    const callOrder = [];
+
+    router.discoverProviderCapabilities = async () => ({
+      timestamp: new Date().toISOString(),
+      machineAudit: {},
+      providers: {},
+      readyAIProviderCount: 4,
+      activeAIProviders: ["gemini_imagen", "fal_ai", "huggingface_diffusers", "replicate"],
+      sovereignVectorStatus: "READY",
+      overallImageCapability: "READY"
+    });
+
+    router.executeAIImageProvider = async (providerId, ctx) => {
+      callOrder.push(providerId);
+      if (providerId !== "replicate") {
+        throw new Error(`${providerId} simulated failure`);
+      }
+      return {
+        success: true,
+        jobId: ctx.job.jobId,
+        status: "GENERATED",
+        classification: "REAL_AI_IMAGE",
+        asset: {
+          assetId: "img_fallback_replicate",
+          provider: "replicate",
+          classification: "REAL_AI_IMAGE",
+          filePath: __filename,
+          assetHash: "mockhash"
+        }
+      };
+    };
+
+    const result = await router.routeGeneration({
+      mode: "AI_PHOTOREALISTIC",
+      prompt: "Lord Shiva meditating in calm snowy Himalayas under moonlight",
+      brandId: "garuda_default"
+    });
+
+    assert.equal(result.success, true);
+    assert.deepEqual(callOrder, ["gemini_imagen", "fal_ai", "huggingface_diffusers", "replicate"]);
+    assert.equal(result.asset.provider, "replicate");
+    assert.equal(result.fallbackUsed, true);
+    assert.deepEqual(result.attemptedProviders, ["gemini_imagen", "fal_ai", "huggingface_diffusers", "replicate"]);
+    assert.equal(result.providerErrors.length, 3);
+  });
+
+  it("16. Supports both HF_TOKEN and HUGGINGFACE_API_KEY for huggingface_diffusers", async () => {
+    const prevHfKey = process.env.HUGGINGFACE_API_KEY;
+    const prevHfToken = process.env.HF_TOKEN;
+    try {
+      delete process.env.HUGGINGFACE_API_KEY;
+      process.env.HF_TOKEN = "hf_test_token_only";
+      let detected = imageGenerationRouter.detectProviders();
+      let health = await imageGenerationRouter.checkProviderHealth("huggingface_diffusers");
+      assert.equal(detected.providers.huggingface_diffusers.configured, true);
+      assert.equal(health.status, "READY");
+
+      delete process.env.HF_TOKEN;
+      process.env.HUGGINGFACE_API_KEY = "hf_api_key_only";
+      detected = imageGenerationRouter.detectProviders();
+      health = await imageGenerationRouter.checkProviderHealth("huggingface_diffusers");
+      assert.equal(detected.providers.huggingface_diffusers.configured, true);
+      assert.equal(health.status, "READY");
+    } finally {
+      if (prevHfKey !== undefined) process.env.HUGGINGFACE_API_KEY = prevHfKey;
+      else delete process.env.HUGGINGFACE_API_KEY;
+      if (prevHfToken !== undefined) process.env.HF_TOKEN = prevHfToken;
+      else delete process.env.HF_TOKEN;
+    }
+  });
+
+  it("17. Returns GENERATION_FAILED with attemptedProviders, providerErrors, and Sovereign SVG fallback when all AI providers fail", async () => {
+    const { ImageGenerationRouter } = require("./imageGenerationRouter");
+    const router = new ImageGenerationRouter();
+
+    router.discoverProviderCapabilities = async () => ({
+      timestamp: new Date().toISOString(),
+      machineAudit: {},
+      providers: {},
+      readyAIProviderCount: 3,
+      activeAIProviders: ["gemini_imagen", "fal_ai", "huggingface_diffusers"],
+      sovereignVectorStatus: "READY",
+      overallImageCapability: "READY"
+    });
+
+    router.executeAIImageProvider = async (providerId) => {
+      throw new Error(`${providerId} 429/403 simulated error`);
+    };
+
+    const result = await router.routeGeneration({
+      mode: "AI_PHOTOREALISTIC",
+      prompt: "Calm snowy Himalayas under moonlight",
+      brandId: "garuda_default"
+    });
+
+    assert.equal(result.success, false);
+    assert.equal(result.status, "GENERATION_FAILED");
+    assert.deepEqual(result.attemptedProviders, ["gemini_imagen", "fal_ai", "huggingface_diffusers"]);
+    assert.equal(result.providerErrors.length, 3);
+    assert.equal(result.fallbackUsed, true);
+    assert.equal(result.fallbackState, "VECTOR_CREATIVE_READY");
+    assert.ok(result.fallbackAsset && fs.existsSync(result.fallbackAsset.filePath));
+    try { fs.unlinkSync(result.fallbackAsset.filePath); } catch (_) {}
+  });
+
+  it("18. DRY_RUN without _testMock never invokes live AI providers", async () => {
+    const { ImageGenerationRouter } = require("./imageGenerationRouter");
+    const router = new ImageGenerationRouter();
+    let executedLive = false;
+
+    router.discoverProviderCapabilities = async () => ({
+      timestamp: new Date().toISOString(),
+      machineAudit: {},
+      providers: {},
+      readyAIProviderCount: 2,
+      activeAIProviders: ["gemini_imagen", "fal_ai"],
+      sovereignVectorStatus: "READY",
+      overallImageCapability: "READY"
+    });
+    router.executeAIImageProvider = async () => {
+      executedLive = true;
+      throw new Error("Should not call live provider in DRY_RUN");
+    };
+
+    const result = await router.routeGeneration({
+      mode: "AI_PHOTOREALISTIC",
+      generationMode: "DRY_RUN",
+      prompt: "Snowy Himalayas DRY_RUN safety check",
+      brandId: "garuda_default"
+    });
+
+    assert.equal(executedLive, false);
+    assert.equal(result.success, true);
+    assert.equal(result.classification, "SIMULATED_GENERATION");
+    if (result.asset?.filePath) {
+      try { fs.unlinkSync(result.asset.filePath); } catch (_) {}
+    }
+  });
+
+  it("19. Falls back to next provider when earlier provider fails magic-byte validation", async () => {
+    const { ImageGenerationRouter } = require("./imageGenerationRouter");
+    const router = new ImageGenerationRouter();
+    const callOrder = [];
+
+    router.discoverProviderCapabilities = async () => ({
+      timestamp: new Date().toISOString(),
+      machineAudit: {},
+      providers: {},
+      readyAIProviderCount: 2,
+      activeAIProviders: ["gemini_imagen", "huggingface_diffusers"],
+      sovereignVectorStatus: "READY",
+      overallImageCapability: "READY"
+    });
+
+    router.executeAIImageProvider = async (providerId, ctx) => {
+      callOrder.push(providerId);
+      if (providerId === "gemini_imagen") {
+        // Simulate finalizeVerifiedAsset rejecting a JSON error payload disguised as PNG
+        const badPath = require("path").join(router.assetsDir, "bad_magic_test.png");
+        fs.writeFileSync(badPath, '{"error":"rate_limit"}', "utf8");
+        return router.finalizeVerifiedAsset({
+          assetId: "bad_magic_test",
+          jobId: ctx.job.jobId,
+          title: "bad",
+          format: "IMAGE_PNG",
+          mimeType: "image/png",
+          platformSpec: ctx.platformSpec,
+          fileName: "bad_magic_test.png",
+          filePath: badPath,
+          fileSize: 22,
+          assetHash: crypto.createHash("sha256").update('{"error":"rate_limit"}').digest("hex"),
+          provider: "gemini_imagen",
+          classification: "REAL_AI_IMAGE",
+          brand: ctx.brand
+        });
+      }
+      return {
+        success: true,
+        jobId: ctx.job.jobId,
+        status: "GENERATED",
+        classification: "REAL_AI_IMAGE",
+        asset: {
+          assetId: "img_hf_ok",
+          provider: "huggingface_diffusers",
+          classification: "REAL_AI_IMAGE",
+          filePath: __filename,
+          assetHash: "mockhash"
+        }
+      };
+    };
+
+    const result = await router.routeGeneration({
+      mode: "AI_PHOTOREALISTIC",
+      prompt: "Magic-byte fallback test",
+      brandId: "garuda_default"
+    });
+
+    assert.equal(result.success, true);
+    assert.deepEqual(callOrder, ["gemini_imagen", "huggingface_diffusers"]);
+    assert.equal(result.asset.provider, "huggingface_diffusers");
+    assert.equal(result.fallbackUsed, true);
+    assert.match(result.providerErrors[0].error, /JSON error payload/i);
+  });
+});
