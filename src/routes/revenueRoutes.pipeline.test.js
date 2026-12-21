@@ -169,7 +169,17 @@ async function testRevenuePipelineRoutes() {
     const blockedCheckoutJson = await blockedCheckoutRes.json();
     assert.strictEqual(blockedCheckoutRes.status, 400);
     assert.match(blockedCheckoutJson.message, /FOUNDER_APPROVAL_REQUIRED_BEFORE_EXECUTION/);
-    console.log("✔ ECI-004 Gate: execute & checkout blocked before Founder approval");
+
+    // QA before execution must also be blocked on strictGates
+    const qaBeforeExecRes = await fetch(`${baseUrl}/pipeline/qa/${synthId}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...authHeaders },
+      body: JSON.stringify({})
+    });
+    const qaBeforeExecJson = await qaBeforeExecRes.json();
+    assert.strictEqual(qaBeforeExecRes.status, 400);
+    assert.match(qaBeforeExecJson.message, /EXECUTION_REQUIRED_BEFORE_QA/);
+    console.log("✔ ECI-004 Gate: execute, QA & checkout blocked before Founder approval/execution");
 
     // Founder approves proposal
     const approveRes = await fetch(`${baseUrl}/pipeline/approve/${synthId}`, {
@@ -208,6 +218,37 @@ async function testRevenuePipelineRoutes() {
       })
     });
     assert.strictEqual(badSigRes.status, 400);
+
+    // Attacker trying to override webhook secret via req.body.env must be rejected
+    const attackerSecret = "attacker_forged_secret_12345";
+    const forgedSig = crypto
+      .createHmac("sha256", attackerSecret)
+      .update(rawWebhookBody)
+      .digest("hex");
+    const envSpoofRes = await fetch(`${baseUrl}/pipeline/verify-payment/${synthId}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...authHeaders },
+      body: JSON.stringify({
+        rawBody: rawWebhookBody,
+        razorpaySignature: forgedSig,
+        env: { RAZORPAY_WEBHOOK_SECRET_TEST: attackerSecret },
+        amountINR: 4999
+      })
+    });
+    assert.strictEqual(envSpoofRes.status, 400);
+
+    // Empty razorpaySignature with pay_ prefix must not bypass HMAC check
+    const emptySigRes = await fetch(`${baseUrl}/pipeline/verify-payment/${synthId}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...authHeaders },
+      body: JSON.stringify({
+        rawBody: rawWebhookBody,
+        razorpaySignature: "",
+        paymentId: "pay_rzp_bypass_attempt",
+        amountINR: 4999
+      })
+    });
+    assert.strictEqual(emptySigRes.status, 400);
 
     // Valid Razorpay HMAC-SHA256 webhook signature accepted
     const validSig = crypto

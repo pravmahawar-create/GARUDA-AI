@@ -530,22 +530,26 @@ function initiateCheckout(pipelineId) {
  * Rejects unverified text claims or raw screenshots.
  * Requires authoritative bank UTR or gateway proof.
  */
-function verifyPayment(pipelineId, paymentEvidence = {}) {
+function verifyPayment(pipelineId, paymentEvidence = {}, options = {}) {
   const record = pipelineStore.get(pipelineId);
   if (!record) throw new Error(`Pipeline ${pipelineId} not found`);
 
   const now = new Date().toISOString();
 
   // Optional Razorpay Webhook HMAC Signature Verification
-  const rzpSig = paymentEvidence.razorpaySignature || paymentEvidence.webhookSignature;
+  const hasSigField = Object.prototype.hasOwnProperty.call(paymentEvidence, "razorpaySignature") ||
+    Object.prototype.hasOwnProperty.call(paymentEvidence, "webhookSignature");
+  const rzpSig = paymentEvidence.razorpaySignature !== undefined
+    ? paymentEvidence.razorpaySignature
+    : paymentEvidence.webhookSignature;
   let rzpVerified = false;
   let rzpMode = null;
-  if (rzpSig !== undefined && rzpSig !== null && String(rzpSig) !== "") {
+  if (hasSigField) {
     const rawBody = typeof paymentEvidence.rawBody === "string"
       ? paymentEvidence.rawBody
       : JSON.stringify(paymentEvidence.webhookPayload || paymentEvidence.payload || {});
     try {
-      const sigResult = razorpayPaymentLinkService.verifyWebhookSignature(rawBody, String(rzpSig), paymentEvidence.env || process.env);
+      const sigResult = razorpayPaymentLinkService.verifyWebhookSignature(rawBody, String(rzpSig || ""), options.env || process.env);
       rzpVerified = Boolean(sigResult && sigResult.verified);
       rzpMode = sigResult.mode;
     } catch (err) {
@@ -662,6 +666,10 @@ function verifyPayment(pipelineId, paymentEvidence = {}) {
 function runQualityAssurance(pipelineId, qaInput = {}) {
   const record = pipelineStore.get(pipelineId);
   if (!record) throw new Error(`Pipeline ${pipelineId} not found`);
+
+  if (record.strictGates && !Array.isArray(qaInput.artifacts) && (!record.execution || record.execution.status !== "EXECUTION_COMPLETE")) {
+    throw new Error("EXECUTION_REQUIRED_BEFORE_QA");
+  }
 
   const now = new Date().toISOString();
   const track = TRACKS[record.trackId];
