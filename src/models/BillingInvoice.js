@@ -15,6 +15,7 @@ const BillingLineSchema = new mongoose.Schema(
 const BillingInvoiceSchema = new mongoose.Schema(
   {
     id: { type: String, required: true, unique: true },
+    tenantId: { type: String, index: true },
     invoiceNo: { type: Number, required: true },
     companyId: String,
     companyName: String,

@@ -59,7 +59,15 @@ export default function HomeScreen() {
     setRecent(invoices.slice(0, 5))
 
     const s = await syncNow()
-    setSyncBadge(s.ok ? (s.pushed ? `Synced ${s.pushed}` : 'In sync') : `Pending ${s.queued}`)
+    setSyncBadge(
+      s.ok
+        ? (s.pushed ? `Synced ${s.pushed}` : 'In sync')
+        : s.reason === 'no_api_base'
+          ? 'Offline-first'
+          : s.reason === 'auth_required'
+            ? 'Local only'
+            : `Pending ${s.queued || 0}`
+    )
   }
 
   useEffect(() => {
@@ -79,6 +87,16 @@ export default function HomeScreen() {
     window.addEventListener('focus', onFocus)
     return () => window.removeEventListener('focus', onFocus)
   }, [])
+
+  useEffect(() => {
+    if (!picker && !voiceOpen) return
+    const onBack = (e) => {
+      if (voiceOpen) { setVoiceOpen(false); e.preventDefault(); return }
+      if (picker) { setPicker(false); e.preventDefault() }
+    }
+    window.addEventListener('garuda:back', onBack)
+    return () => window.removeEventListener('garuda:back', onBack)
+  }, [picker, voiceOpen])
 
   const switchTo = async (id) => {
     // INSTANTLY INVALIDATE STALE KPI AND RECENT INVOICES BEFORE THE ASYNC LOAD BEGINS

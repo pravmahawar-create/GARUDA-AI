@@ -14,6 +14,7 @@ const MAP = {
 }
 
 export default function InvoicePaper({ invoice, company, customer }) {
-  const tpl = MAP[invoice.templateId] || ClassicTemplate
+  const templateKey = invoice?.templateId || company?.templateId || 'premium'
+  const tpl = MAP[templateKey] || PremiumTemplate
   return React.createElement(tpl, { invoice, company, customer })
 }

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react'
-import { db, getActiveCompany, nextBillNo, invoiceNoExists, formatInvoiceNo, UNITS, enqueue, getCustomers, getItems } from '../db'
+import { db, getActiveCompany, nextBillNo, invoiceNoExists, formatInvoiceNo, UNITS, enqueue, getCustomers, getItems, getInvoices, getPayments, recordStockOutForInvoice } from '../db'
 import { calcBill, inrFull } from '../lib/money'
 import { gstTypeFor } from '../lib/gst'
 import { navigate } from '../App'
@@ -7,7 +7,16 @@ import VoiceModal from '../components/VoiceModal'
 import { Icon } from '../components/Icon'
 
 let k = 0
-const freshRow = (name = '', unit = 'bag', rate = 0, hsn = '') => ({ key: 'r' + ++k, name, unit, rate: Number(rate) || 0, qty: 0, hsn })
+const freshRow = (name = '', unit = 'bag', rate = 0, hsn = '', qty = 0, gstRate = undefined, priceIncludesTax = false) => ({
+  key: 'r' + ++k,
+  name,
+  unit,
+  rate: Number(rate) || 0,
+  qty: Number(qty) || 0,
+  hsn: hsn || '',
+  gstRate,
+  priceIncludesTax: Boolean(priceIncludesTax)
+})
 
 export default function NewBillScreen() {
   const params = new URLSearchParams(window.location.hash.split('?')[1] || '')
@@ -26,6 +35,7 @@ export default function NewBillScreen() {
   const [transport, setTransport] = useState({})
   const [showTr, setShowTr] = useState(false)
   const [invoiceNo, setInvoiceNo] = useState('')
+  const [manualNo, setManualNo] = useState(false)
   const [date, setDate] = useState(new Date().toISOString().slice(0, 10))
   const [saving, setSaving] = useState(false)
   const [err, setErr] = useState('')
@@ -51,21 +61,26 @@ export default function NewBillScreen() {
           const c = cs.find((x) => x.id === inv.customerId)
           setNewMobile(c?.mobile || '')
           setNewGstin(c?.gstin || '')
-          setRows((inv.items || []).map((l) => freshRow(l.name, l.unit, l.rate, l.hsn)))
+          setRows((inv.items || []).map((l) => freshRow(l.name, l.unit, l.rate, l.hsn, l.qty, l.gstRate, l.priceIncludesTax)))
           setDiscount(inv.discount || 0)
           setTransport(inv.transport || {})
           setDate(inv.date || new Date().toISOString().slice(0, 10))
-          if (editId) setInvoiceNo(String(inv.invoiceNo))
-          else setInvoiceNo(formatInvoiceNo(Number(comp.nextInvoiceNo) || 1))
+          if (editId) {
+            setInvoiceNo(String(inv.invoiceNo))
+            setManualNo(true)
+          } else {
+            const copyKaccha = inv.billType === 'kaccha'
+            setInvoiceNo(formatInvoiceNo(Number(copyKaccha ? comp.nextKacchaNo : comp.nextInvoiceNo) || 1))
+          }
         } else {
           setErr('Invoice nahi mila')
         }
       } else {
-        setInvoiceNo(formatInvoiceNo(Number(comp.nextInvoiceNo) || 1))
+        setInvoiceNo(formatInvoiceNo(Number(comp.nextKacchaNo || comp.nextInvoiceNo) || 1))
       }
       setLoaded(true)
     })()
-  }, [editId])
+  }, [editId, copyId])
 
   const pickCustomer = (id) => {
     setCustomerId(id)
@@ -82,6 +97,12 @@ export default function NewBillScreen() {
   const effectiveGstin = selectedCustomer?.gstin || (newGstin && newGstin.trim().length === 15 ? newGstin.trim().toUpperCase() : '')
   const billType = (selectedCustomer && (selectedCustomer.billType || (selectedCustomer.gstin ? 'gst' : 'kaccha'))) || (effectiveGstin ? 'gst' : 'kaccha')
   const isKaccha = billType === 'kaccha'
+
+  useEffect(() => {
+    if (!loaded || !company || editId || manualNo) return
+    const nextNo = isKaccha ? company.nextKacchaNo : company.nextInvoiceNo
+    setInvoiceNo(formatInvoiceNo(Number(nextNo) || 1))
+  }, [loaded, company, editId, manualNo, isKaccha])
 
   const totals = useMemo(() => {
     const mode = gstTypeFor(company?.gstin, effectiveGstin)
@@ -133,12 +154,14 @@ export default function NewBillScreen() {
   const limitWarn = creditLimit > 0 && customerId && (outstandingOf(customerId) + totals.grandTotal) > creditLimit
 
   const save = async () => {
+    if (saving) return
     setErr(''); setNotice('')
+    setSaving(true)
     try {
-      if (!newName.trim()) return setErr('Customer ka naam likho ya chuno')
-      if (!validLines) return setErr('Kam se kam ek item qty ke saath daalo')
+      if (!newName.trim()) { setSaving(false); return setErr('Customer ka naam likho ya chuno') }
+      if (!validLines) { setSaving(false); return setErr('Kam se kam ek item qty ke saath daalo') }
       const no = String(invoiceNo || '').trim()
-      if (!no) return setErr('Bill number daalo')
+      if (!no) { setSaving(false); return setErr('Bill number daalo') }
 
       let cust = customers.find((c) => c.id === customerId)
       if (!cust && newName.trim()) {
@@ -159,6 +182,7 @@ export default function NewBillScreen() {
             billType: gstin ? 'gst' : 'kaccha',
             address: '',
             creditLimit: 0,
+            companyId: company.id,
             createdAt: new Date().toISOString()
           }
           await db.customers.put(cust)
@@ -170,10 +194,10 @@ export default function NewBillScreen() {
       const finalBillType = cust.billType || (cust.gstin ? 'gst' : 'kaccha')
       if (editId) {
         const dup = await invoiceNoExists(company.id, no, editId)
-        if (dup) return setErr('Ye bill number pehle se hai — doosra rakho.')
+        if (dup) { setSaving(false); return setErr('Ye bill number pehle se hai — doosra rakho.') }
       } else {
         const dup = await invoiceNoExists(company.id, no)
-        if (dup) return setErr('Ye bill number pehle se hai — doosra rakho.')
+        if (dup) { setSaving(false); return setErr('Ye bill number pehle se hai — doosra rakho.') }
       }
       const freshNo = editId ? no : no
       const newTotals = calcBill(rows, { gstRate: company.gstRate, discount, transport, billType: finalBillType, mode })
@@ -182,7 +206,7 @@ export default function NewBillScreen() {
         invoiceNo: freshNo,
         companyId: company.id,
         companyName: company.name,
-        templateId: company.templateId || 'classic',
+        templateId: company.templateId || 'premium',
         billType: finalBillType,
         customerId: cust.id,
         customerName: cust.name,
@@ -203,8 +227,10 @@ export default function NewBillScreen() {
       }
       await db.invoices.put(invoice)
       await enqueue('invoice', editId ? 'update' : 'create', invoice)
-      if (!editId) await nextBillNo(company.id, finalBillType)
-      setSaving(true)
+      if (!editId) {
+        await nextBillNo(company.id, finalBillType)
+        await recordStockOutForInvoice(company.id, invoice, invoice.items)
+      }
       navigate('#/invoice?id=' + invoice.id)
     } catch (e) {
       console.error('[GARUDA] save error:', e)
@@ -248,7 +274,7 @@ export default function NewBillScreen() {
       <section className="card">
         <div className="card-title">Bill details</div>
         <div className="ir-top">
-          <input className="input" placeholder="Bill number" value={invoiceNo} onChange={(e) => setInvoiceNo(e.target.value)} />
+          <input className="input" placeholder="Bill number" value={invoiceNo} onChange={(e) => { setManualNo(true); setInvoiceNo(e.target.value) }} />
           <input className="input" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
         </div>
       </section>
@@ -270,6 +296,34 @@ export default function NewBillScreen() {
               <div className="ir-amt">{row.qty > 0 && row.rate > 0 ? '₹' + ((row.qty * row.rate).toLocaleString('en-IN')) : ''}</div>
               <button className="del" onClick={() => setRows((r) => r.filter((x) => x.key !== row.key))}><Icon name="x" size={16} /></button>
             </div>
+            {!isKaccha && (
+              <div className="ir-tax-row" style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 6, fontSize: 12 }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 4, color: 'var(--muted)' }}>
+                  GST
+                  <select
+                    className="input"
+                    style={{ width: 'auto', padding: '4px 6px', fontSize: 12 }}
+                    value={row.gstRate !== undefined && row.gstRate !== null ? String(row.gstRate) : ''}
+                    onChange={(e) => setRow(row.key, { gstRate: e.target.value === '' ? undefined : Number(e.target.value) })}
+                  >
+                    <option value="">Default ({company?.gstRate ?? 18}%)</option>
+                    <option value="0">0%</option>
+                    <option value="5">5%</option>
+                    <option value="12">12%</option>
+                    <option value="18">18%</option>
+                    <option value="28">28%</option>
+                  </select>
+                </label>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 4, color: 'var(--muted)', cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(row.priceIncludesTax)}
+                    onChange={(e) => setRow(row.key, { priceIncludesTax: e.target.checked })}
+                  />
+                  Tax Incl. Rate
+                </label>
+              </div>
+            )}
           </div>
         ))}
         <datalist id="catalog-list">

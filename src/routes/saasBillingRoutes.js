@@ -1,4 +1,5 @@
 const express = require("express");
+const crypto = require("crypto");
 const saasBillingService = require("../services/saasBillingService");
 const tenantApiKeyService = require("../services/tenantApiKeyService");
 const authRouter = require("../../api/auth");
@@ -7,12 +8,10 @@ const authContextService = require("../services/authContextService");
 const router = express.Router();
 
 async function requireFounderAccess(req, res, next) {
-  // 1. Session check via cookie
   if (authRouter.hasValidSession && authRouter.hasValidSession(req)) {
     return next();
   }
 
-  // 2. Direct key or pin check
   const pin = req.headers["x-founder-key"] || req.headers["x-founder-pin"] || req.headers["x-founder-access-token"] || req.body?.founderPin;
   if (pin) {
     const validKeys = [
@@ -24,27 +23,21 @@ async function requireFounderAccess(req, res, next) {
     ].filter(Boolean);
 
     for (const k of validKeys) {
-      if (pin === k || (authRouter.safeEqual && authRouter.safeEqual(pin, k))) return next();
+      if (authRouter.safeEqual ? authRouter.safeEqual(pin, k) : pin === k) return next();
     }
 
     try {
       if (authRouter.passwordMatches && await authRouter.passwordMatches(pin)) return next();
     } catch (e) {}
-
-    // In local dev/test fallback when no founder environment secrets are provisioned
-    if (validKeys.length === 0 && (pin === "founder_admin_secret" || pin === "garuda_founder_pin")) {
-      return next();
-    }
   }
 
-  // 3. Capability context check
   try {
     let context = req.garudaContext;
     if (!context && authContextService.resolveRequestContext) {
       context = await authContextService.resolveRequestContext(req);
       req.garudaContext = context;
     }
-    if (context && (context.role === "platform_founder" || context.isFounderApproved === true || context.role === "tenant_admin")) {
+    if (context && context.role === "platform_founder" && context.isFounderApproved === true) {
       return next();
     }
   } catch (e) {}
@@ -56,16 +49,47 @@ async function requireFounderAccess(req, res, next) {
   });
 }
 
-function getTenantId(req) {
-  return (
-    req.garudaContext?.tenantId ||
-    req.get("x-garuda-tenant-id") ||
-    req.query.tenantId ||
-    "tenant_founder_core"
-  );
+/**
+ * Phase 4 (S-09): Requires verified authenticated tenant or founder context for SaaS billing endpoints.
+ */
+async function requireBillingAuth(req, res, next) {
+  try {
+    let context = req.garudaContext;
+    if (!context && authContextService.resolveRequestContext) {
+      context = await authContextService.resolveRequestContext(req);
+      req.garudaContext = context;
+    }
+    if (!context || context.actorType === "anonymous") {
+      return res.status(401).json({
+        success: false,
+        error: "AUTHENTICATION_REQUIRED",
+        message: "Verified tenant or founder authentication required for billing actions."
+      });
+    }
+    return next();
+  } catch (error) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
 }
 
-// GET /api/billing/plans - Plan catalog
+function getTenantId(req) {
+  const ctx = req.garudaContext;
+  if (ctx && ctx.role === "platform_founder" && req.get("x-garuda-tenant-id")) {
+    return String(req.get("x-garuda-tenant-id"));
+  }
+  return ctx && ctx.tenantId ? String(ctx.tenantId) : null;
+}
+
+function verifyGatewayPaymentSignature({ orderId, paymentId, signature }) {
+  const secret = process.env.RAZORPAY_KEY_SECRET_LIVE || process.env.RAZORPAY_KEY_SECRET_TEST || process.env.RAZORPAY_WEBHOOK_SECRET_TEST || "";
+  if (!secret || !orderId || !paymentId || !signature) return false;
+  const expected = crypto.createHmac("sha256", secret).update(`${orderId}|${paymentId}`).digest("hex");
+  const a = Buffer.from(String(signature), "utf8");
+  const b = Buffer.from(expected, "utf8");
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+// GET /api/billing/plans - Plan catalog (public catalog)
 router.get("/plans", (_req, res) => {
   try {
     const plans = saasBillingService.getPlanCatalog();
@@ -76,7 +100,7 @@ router.get("/plans", (_req, res) => {
 });
 
 // GET /api/billing/subscription - Current active subscription
-router.get("/subscription", async (req, res) => {
+router.get("/subscription", requireBillingAuth, async (req, res) => {
   try {
     const tenantId = getTenantId(req);
     const subscription = await saasBillingService.getSubscription(tenantId);
@@ -87,7 +111,7 @@ router.get("/subscription", async (req, res) => {
 });
 
 // GET /api/billing/usage - Current monthly usage & limits
-router.get("/usage", async (req, res) => {
+router.get("/usage", requireBillingAuth, async (req, res) => {
   try {
     const tenantId = getTenantId(req);
     const usage = await saasBillingService.getUsage(tenantId);
@@ -98,7 +122,7 @@ router.get("/usage", async (req, res) => {
 });
 
 // POST /api/billing/subscribe - Prepare order for plan upgrade
-router.post("/subscribe", async (req, res) => {
+router.post("/subscribe", requireBillingAuth, async (req, res) => {
   try {
     const tenantId = getTenantId(req);
     const { plan, interval, currency } = req.body || {};
@@ -118,11 +142,11 @@ router.post("/subscribe", async (req, res) => {
   }
 });
 
-// POST /api/billing/activate - Activate subscription after payment verification
-router.post("/activate", async (req, res) => {
+// POST /api/billing/activate - Activate subscription ONLY after verified payment proof
+router.post("/activate", requireBillingAuth, async (req, res) => {
   try {
     const tenantId = getTenantId(req);
-    const { plan, interval, paymentId, orderId, provider } = req.body || {};
+    const { plan, interval, paymentId, orderId, provider, razorpaySignature } = req.body || {};
     if (!plan) {
       return res.status(400).json({ success: false, message: "plan is required" });
     }
@@ -144,8 +168,22 @@ router.post("/activate", async (req, res) => {
       return res.status(202).json({
         success: true,
         status: "pending_verification",
-        message: "UTR submitted successfully. Our team will verify credit in HDFC account and activate your subscription.",
+        message: "UTR submitted successfully. Our team will verify credit in bank account and activate your subscription.",
         data: result.pendingPayment
+      });
+    }
+
+    // Phase 4 (S-09): Require cryptographic gateway signature before activating paid plans
+    const isVerifiedGatewayPayment = verifyGatewayPaymentSignature({
+      orderId,
+      paymentId,
+      signature: razorpaySignature || req.headers["x-razorpay-signature"]
+    });
+    if (!isVerifiedGatewayPayment) {
+      return res.status(403).json({
+        success: false,
+        error: "PAYMENT_VERIFICATION_REQUIRED",
+        message: "Paid subscription activation requires valid cryptographic gateway payment signature."
       });
     }
 
@@ -205,7 +243,7 @@ router.post("/admin/verify-upi", requireFounderAccess, async (req, res) => {
 });
 
 // GET /api/billing/api-keys - List tenant API keys
-router.get("/api-keys", async (req, res) => {
+router.get("/api-keys", requireBillingAuth, async (req, res) => {
   try {
     const tenantId = getTenantId(req);
     const keys = await tenantApiKeyService.listTenantApiKeys(tenantId);
@@ -216,14 +254,14 @@ router.get("/api-keys", async (req, res) => {
 });
 
 // POST /api/billing/api-keys - Create a new tenant API key
-router.post("/api-keys", async (req, res) => {
+router.post("/api-keys", requireBillingAuth, async (req, res) => {
   try {
     const tenantId = getTenantId(req);
     const { name, scopes, rateLimitPerMinute } = req.body || {};
     if (!name) {
       return res.status(400).json({ success: false, message: "name is required" });
     }
-    const createdByUserId = req.garudaContext?.userId || "user_core_admin";
+    const createdByUserId = req.garudaContext?.userId || req.garudaContext?.actorId || "user_core_admin";
 
     const key = await tenantApiKeyService.generateApiKey(
       tenantId,
@@ -238,7 +276,7 @@ router.post("/api-keys", async (req, res) => {
 });
 
 // DELETE /api/billing/api-keys/:id - Revoke an API key
-router.delete("/api-keys/:id", async (req, res) => {
+router.delete("/api-keys/:id", requireBillingAuth, async (req, res) => {
   try {
     const tenantId = getTenantId(req);
     const result = await tenantApiKeyService.revokeApiKey(req.params.id, tenantId);

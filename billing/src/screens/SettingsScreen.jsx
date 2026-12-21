@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { db, getSetting, setSetting } from '../db'
 import { exportAll, downloadBackup, importAll } from '../lib/backup'
+import { restoreMerchantOnDevice } from '../lib/sync'
 import { navigate } from '../App'
 import { Icon } from '../components/Icon'
 import GarudaSigil from '../components/GarudaSigil'
@@ -9,14 +10,40 @@ export default function SettingsScreen() {
   const [passcode, setPasscode] = useState('')
   const [kacchaMode, setKacchaMode] = useState(false)
   const [msg, setMsg] = useState('')
+  const [merchantCode, setMerchantCode] = useState('')
+  const [restoreCode, setRestoreCode] = useState('')
+  const [restoreKey, setRestoreKey] = useState('')
+  const [restoreBusy, setRestoreBusy] = useState(false)
+  const [restoreStatus, setRestoreStatus] = useState('')
   const fileRef = React.useRef(null)
 
   useEffect(() => {
     ;(async () => {
       setPasscode((await getSetting('passcode', '')) || '')
       setKacchaMode(Boolean(await getSetting('kacchaMode', false)))
+      setMerchantCode((await getSetting('billingMerchantCode', '')) || '')
     })()
   }, [])
+
+  const onCloudRestore = async () => {
+    setRestoreBusy(true)
+    setRestoreStatus('Shuru ho raha hai…')
+    const res = await restoreMerchantOnDevice({
+      merchantCode: restoreCode,
+      recoveryCode: restoreKey,
+      onProgress: (s) => setRestoreStatus(s)
+    })
+    setRestoreBusy(false)
+    if (!res.ok) {
+      setRestoreStatus('❌ ' + (res.message || 'Restore fail ho gaya'))
+      return
+    }
+    setMerchantCode(res.merchantCode)
+    setRestoreCode('')
+    setRestoreKey('')
+    const c = res.counts || {}
+    setRestoreStatus(`✅ Data wapas aa gaya! (${c.companies || 0} companies, ${c.customers || 0} customers, ${c.invoices || 0} bills, ${c.payments || 0} payments)`)
+  }
 
   const save = async () => {
     if (passcode) await setSetting('passcode', String(passcode))
@@ -39,7 +66,7 @@ export default function SettingsScreen() {
     try {
       const text = await file.text()
       const res = await importAll(text)
-      setMsg(res)
+      setMsg(res?.restored ? 'Backup restore ho gaya! Reload ho raha hai…' : 'Restore complete')
       setTimeout(() => { location.hash = '#/'; location.reload() }, 1200)
     } catch (err) {
       setMsg('Restore fail: ' + err.message)
@@ -70,8 +97,8 @@ export default function SettingsScreen() {
         <div className="card-title">Non-GST mode</div>
         <label className="form-label toggle-row">
           <div>
-            <b>Non-GST bills chhupao</b>
-            <div className="ip-muted">OFF = Non-GST bills list/reports/search me nahi dikhenge</div>
+            <b>Non-GST bills dikhao</b>
+            <div className="ip-muted">ON = Non-GST bills list/reports/search me dikhenge · OFF = chhupe rahenge</div>
           </div>
           <input type="checkbox" className="toggle" checked={kacchaMode} onChange={(e) => setKacchaMode(e.target.checked)} />
         </label>
@@ -90,6 +117,21 @@ export default function SettingsScreen() {
           <input ref={fileRef} type="file" accept="application/json" style={{ display: 'none' }} onChange={onRestore} />
         </div>
         <div className="ip-muted" style={{ marginTop: 6 }}>Backup JSON me companies, customers, bills, payments, catalog + settings sab aa jayega.</div>
+      </section>
+
+      <section className="card">
+        <div className="card-title">Naye phone pe data wapas lao</div>
+        {merchantCode && (
+          <div className="ip-muted" style={{ marginBottom: 8 }}>
+            Current Merchant Code: <strong style={{ fontFamily: 'monospace' }}>{merchantCode}</strong>
+          </div>
+        )}
+        <input className="input" placeholder="Merchant Code (e.g. mrc_...)" value={restoreCode} onChange={(e) => setRestoreCode(e.target.value)} style={{ marginBottom: 8 }} />
+        <input className="input" type="password" placeholder="Recovery Code (e.g. rec_...)" value={restoreKey} onChange={(e) => setRestoreKey(e.target.value)} style={{ marginBottom: 8 }} />
+        <button className="btn" disabled={restoreBusy} onClick={onCloudRestore} style={{ width: '100%' }}>
+          {restoreBusy ? 'Data aa raha hai…' : 'Naye phone pe data wapas lao'}
+        </button>
+        {restoreStatus && <div className="status" style={{ marginTop: 8 }}>{restoreStatus}</div>}
       </section>
 
       <button className="primary big" onClick={save}>Save</button>

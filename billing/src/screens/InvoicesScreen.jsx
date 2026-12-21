@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { db, getSetting, getInvoices } from '../db'
+import { db, getSetting, getInvoices, deleteInvoiceZeroGap } from '../db'
 import { inrFull } from '../lib/money'
 import { navigate } from '../App'
 import useCompanyScope from '../lib/useCompanyScope'
@@ -11,7 +11,17 @@ export default function InvoicesScreen() {
   const [q, setQ] = useState('')
   const [kacchaMode, setKacchaMode] = useState(true)
   const [showCancelled, setShowCancelled] = useState(false)
+  const [confirmDeleteInv, setConfirmDeleteInv] = useState(null)
+  const [statusMsg, setStatusMsg] = useState('')
   const { scope, setScope, companies, activeId, matches } = useCompanyScope()
+
+  const reloadInvoices = async () => {
+    if (!activeId && scope !== 'all') return
+    const list = scope === 'all'
+      ? await db.invoices.orderBy('createdAt').reverse().toArray()
+      : await getInvoices(activeId)
+    setInvoices(list)
+  }
 
   useEffect(() => {
     let cancelled = false
@@ -27,6 +37,17 @@ export default function InvoicesScreen() {
     })()
     return () => { cancelled = true }
   }, [activeId, scope])
+
+  const handleConfirmDelete = async () => {
+    const target = confirmDeleteInv
+    setConfirmDeleteInv(null)
+    if (!target) return
+    const res = await deleteInvoiceZeroGap(target.id, target.companyId || activeId)
+    if (res && res.deleted) {
+      setStatusMsg(`Bill #${res.deletedInvoiceNo} delete ho gaya (${res.renumberedCount} baad ke bills re-number, stock reverse).`)
+      await reloadInvoices()
+    }
+  }
 
   const shown = invoices
     .filter(matches)
@@ -66,10 +87,11 @@ export default function InvoicesScreen() {
           <div className="empty-sub">{!kacchaMode && invoices.some((i) => matches(i) && i.billType === 'kaccha') ? 'Non-GST bills hidden — turn "Non-GST ON" above.' : 'Create your first bill to see it here.'}</div>
         </div>
       )}
+      {statusMsg && <div className="status" style={{ marginBottom: 8 }}>{statusMsg}</div>}
       {shown.map((i) => {
         const st = payStatus(i)
         return (
-          <button className="card invoice-row" key={i.id} onClick={() => navigate('#/invoice?id=' + i.id)}>
+          <div className="card invoice-row" key={i.id} style={{ cursor: 'pointer' }} onClick={() => navigate('#/invoice?id=' + i.id)}>
             <div>
               <div className="cust-name">
                 #{i.invoiceNo} — {i.customerName}
@@ -78,10 +100,36 @@ export default function InvoicesScreen() {
               <div className="ip-muted" style={{ marginTop: 4 }}>{i.date}{scope === 'all' && i.companyName ? ' · ' + i.companyName : ''}</div>
               <span className={`status-badge ${st.cls}`} style={{ marginTop: 6 }}>{st.label}</span>
             </div>
-            <div className={`cust-bal ${i.status === 'cancelled' ? 'muted' : ''}`}>{inrFull(i.totals.grandTotal)}</div>
-          </button>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <div className={`cust-bal ${i.status === 'cancelled' ? 'muted' : ''}`}>{inrFull(i.totals.grandTotal)}</div>
+              {i.status !== 'cancelled' && (
+                <button
+                  type="button"
+                  className="del"
+                  title={`Delete #${i.invoiceNo}`}
+                  onClick={(e) => { e.stopPropagation(); setConfirmDeleteInv(i) }}
+                >
+                  <Icon name="trash" size={15} />
+                </button>
+              )}
+            </div>
+          </div>
         )
       })}
+      {confirmDeleteInv && (
+        <div className="modal-mask" onClick={() => setConfirmDeleteInv(null)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-title">Bill #{confirmDeleteInv.invoiceNo} delete karein?</div>
+            <div className="ip-muted" style={{ marginBottom: 12 }}>
+              {confirmDeleteInv.customerName} — {inrFull(confirmDeleteInv.totals?.grandTotal || 0)}. Baad ke bills automatically re-number honge (zero number gap) aur stock wapas add hoga.
+            </div>
+            <div className="row-actions">
+              <button className="btn btn-danger" onClick={handleConfirmDelete}><Icon name="trash" size={14} /> Haan, Delete karo</button>
+              <button className="btn btn-ghost" onClick={() => setConfirmDeleteInv(null)}>Cancel</button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

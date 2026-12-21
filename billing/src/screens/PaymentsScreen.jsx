@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react'
-import { db, enqueue, getCustomers, getPayments } from '../db'
+import { db, getCustomers, getPayments, getInvoices } from '../db'
+import { recordPayment } from '../lib/ledger'
 import { inrFull } from '../lib/money'
 import { navigate } from '../App'
 import useCompanyScope from '../lib/useCompanyScope'
@@ -38,9 +39,10 @@ export default function PaymentsScreen() {
 
   const refresh = async () => {
     if (!activeId && scope !== 'all') return
-    const custs = await getCustomers(activeId)
-    const pays = await getPayments(activeId)
-    const invoices = await getInvoices(activeId)
+    const cid = scope === 'all' ? null : activeId
+    const custs = cid ? await getCustomers(cid) : await db.customers.toArray()
+    const pays = cid ? await getPayments(cid) : await db.payments.toArray()
+    const invoices = cid ? await getInvoices(cid) : await db.invoices.toArray()
     const bal = {}
     for (const c of custs) {
       const inScope = invoices.filter((i) => i.customerId === c.id)
@@ -61,21 +63,21 @@ export default function PaymentsScreen() {
   const save = async () => {
     const amt = Number(amount)
     if (!custId || !amt || amt <= 0) return setMsg('Customer aur amount daalo')
-    const p = {
-      id: 'pay' + Date.now(),
-      customerId: custId,
-      invoiceId: '',
-      companyId: activeId || '',
-      amount: Math.round(amt * 100) / 100,
-      date: new Date().toISOString().slice(0, 10),
-      mode,
-      note,
-      createdAt: new Date().toISOString()
+    try {
+      await recordPayment({
+        customerId: custId,
+        invoiceId: '',
+        companyId: activeId || '',
+        amount: Math.round(amt * 100) / 100,
+        date: new Date().toISOString().slice(0, 10),
+        mode,
+        note
+      })
+      setAmount(''); setNote(''); setMsg('Payment save ho gaya')
+      await refresh()
+    } catch (e) {
+      setMsg(e && e.message ? e.message : 'Payment save nahi hua')
     }
-    await db.payments.put(p)
-    await enqueue('payment', 'create', p)
-    setAmount(''); setNote(''); setMsg('Payment save ho gaya')
-    await refresh()
   }
 
   return (

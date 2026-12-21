@@ -104,17 +104,21 @@ async function runTests() {
   assert.strictEqual(cookieContext.isFounderApproved, true);
   console.log("✔ Test 5: Founder HMAC-SHA256 cookie session verified successfully");
 
-  // 6. Authenticated Customer JWT Mock
+  // 6. Authenticated Customer JWT (Real Cryptographic HS256 Verification - Phase 4 S-07)
+  process.env.SUPABASE_JWT_SECRET = "test_supabase_hs256_secret_2026_secure";
+  const headerB64 = Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" })).toString("base64url");
   const userPayload = {
     sub: "usr_regular_customer_789",
     email: "customer@company.com",
     exp: Math.floor(Date.now() / 1000) + 3600
   };
-  const mockJwt = `eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.${Buffer.from(JSON.stringify(userPayload)).toString("base64url")}.mock_signature`;
+  const payloadB64 = Buffer.from(JSON.stringify(userPayload)).toString("base64url");
+  const jwtSig = crypto.createHmac("sha256", process.env.SUPABASE_JWT_SECRET).update(`${headerB64}.${payloadB64}`).digest("base64url");
+  const signedJwt = `${headerB64}.${payloadB64}.${jwtSig}`;
 
   const customerReq = {
     headers: {
-      authorization: `Bearer ${mockJwt}`
+      authorization: `Bearer ${signedJwt}`
     },
     query: {},
     body: {}
@@ -125,7 +129,18 @@ async function runTests() {
   assert.strictEqual(customerContext.isFounderApproved, false);
   assert.notStrictEqual(customerContext.role, "platform_founder");
   assert(customerContext.tenantId.startsWith("tenant_personal_"));
-  console.log("✔ Test 6: Standard user JWT resolves user tenant and CANNOT become founder");
+  console.log("✔ Test 6: Cryptographically signed HS256 JWT resolves user tenant and CANNOT become founder");
+
+  // 6b. Unsigned / Forged JWT Rejection (Phase 4 S-07)
+  const forgedJwt = `${headerB64}.${payloadB64}.mock_signature`;
+  const forgedContext = await authContextService.resolveRequestContext({
+    headers: { authorization: `Bearer ${forgedJwt}` },
+    query: {},
+    body: {}
+  });
+  assert.strictEqual(forgedContext.actorType, "anonymous");
+  assert.strictEqual(forgedContext.userId, null);
+  console.log("✔ Test 6b: Unsigned/forged JWT rejected as anonymous_guest (S-07 closed)");
 
   // 7. Express Middleware Context Injection
   let nextCalled = false;

@@ -3,7 +3,10 @@
  */
 
 const assert = require("assert");
+const crypto = require("crypto");
 const http = require("http");
+process.env.FOUNDER_ADMIN_KEY = process.env.FOUNDER_ADMIN_KEY || "test_founder_tenant_seats_2026";
+process.env.RAZORPAY_KEY_SECRET_TEST = process.env.RAZORPAY_KEY_SECRET_TEST || "test_rzp_tenant_seats_2026";
 
 let app;
 try {
@@ -64,9 +67,17 @@ async function run() {
   });
 
   const tenantId = `tenant_seat_test_${Date.now()}`;
-  const testHeaders = { "x-garuda-tenant-id": tenantId };
+  const testHeaders = {
+    "x-garuda-tenant-id": tenantId,
+    "x-founder-key": process.env.FOUNDER_ADMIN_KEY || "test_founder_admin_key"
+  };
 
   try {
+    // 0. Unauthenticated request must return 401
+    const r0 = await request("GET", "/api/tenants/current", null, { "x-garuda-tenant-id": tenantId });
+    assert.strictEqual(r0.status, 401, "Unauthenticated /api/tenants/current must fail closed with 401");
+    console.log("✓ Unauthenticated /api/tenants/current blocked (401)");
+
     // 1. GET /api/tenants/current
     const r1 = await request("GET", "/api/tenants/current", null, testHeaders);
     assert.strictEqual(r1.status, 200);
@@ -104,12 +115,16 @@ async function run() {
     assert.strictEqual(r4.body.code, "SEAT_LIMIT_REACHED");
     console.log("✓ Seat quota enforcement verified (403 SEAT_LIMIT_REACHED)");
 
-    // 5. Upgrade workspace to SME plan (10 seats) via billing activation
+    // 5. Upgrade workspace to SME plan (10 seats) via authenticated verified billing activation
+    const orderId5 = `order_sme_${Date.now()}`;
+    const paymentId5 = "pay_upgrade_sme_verified";
+    const rzpSecret = process.env.RAZORPAY_KEY_SECRET_LIVE || process.env.RAZORPAY_KEY_SECRET_TEST || process.env.RAZORPAY_WEBHOOK_SECRET_TEST;
+    const rzpSig5 = crypto.createHmac("sha256", rzpSecret).update(`${orderId5}|${paymentId5}`).digest("hex");
     const r5 = await request(
       "POST",
       "/api/billing/activate",
-      { plan: "sme", interval: "monthly", paymentId: "pay_upgrade_sme_verified" },
-      testHeaders
+      { plan: "sme", interval: "monthly", orderId: orderId5, paymentId: paymentId5, provider: "razorpay", razorpaySignature: rzpSig5 },
+      { ...testHeaders, "x-founder-key": process.env.FOUNDER_ADMIN_KEY }
     );
     assert.strictEqual(r5.status, 200);
     assert.strictEqual(r5.body.data.plan, "sme");

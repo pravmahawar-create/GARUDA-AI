@@ -24,6 +24,7 @@ import TabBar from './components/TabBar'
 import GarudaSigil from './components/GarudaSigil'
 import { Icon } from './components/Icon'
 import BusinessCardScreen from './screens/BusinessCardScreen'
+import RecoveryKeyModal from './components/RecoveryKeyModal'
 
 function useHashRoute() {
   const [route, setRoute] = useState(window.location.hash || '#/')
@@ -74,6 +75,7 @@ export default function App() {
   const [ready, setReady] = useState(false)
   const [locked, setLocked] = useState(true)
   const [passcode, setPasscode] = useState(null)
+  const [backToast, setBackToast] = useState(false)
 
   useEffect(() => {
     ;(async () => {
@@ -86,21 +88,48 @@ export default function App() {
     })()
   }, [])
 
-  // Android hardware back button: navigate back through app routes, exit only from home.
+  // Android 3-Tier Back Cascade:
+  // 1) Active modal/sheet (handled via cancelable 'garuda:back' event)
+  // 2) Sub-tab / route history -> return to Home
+  // 3) Home root -> double-back toast within 2.5s before exiting
   useEffect(() => {
     if (!Capacitor.isNativePlatform()) return
     let unsub
+    let lastBack = 0
+    let toastTimer = null
     ;(async () => {
       unsub = await CapApp.addListener('backButton', async () => {
+        const evt = new CustomEvent('garuda:back', { cancelable: true })
+        window.dispatchEvent(evt)
+        if (evt.defaultPrevented) return
+
+        const cur = (window.location.hash || '#/').split('?')[0]
         if (routeStack.length > 0) {
           const prev = routeStack.pop()
           window.location.hash = prev
-        } else {
+          return
+        }
+        if (cur !== '#/' && cur !== '#') {
+          window.location.hash = '#/'
+          return
+        }
+        const now = Date.now()
+        if (now - lastBack < 2500) {
+          if (toastTimer) clearTimeout(toastTimer)
+          setBackToast(false)
           try { await CapApp.exitApp() } catch (e) { /* ignore */ }
+        } else {
+          lastBack = now
+          setBackToast(true)
+          if (toastTimer) clearTimeout(toastTimer)
+          toastTimer = setTimeout(() => setBackToast(false), 2500)
         }
       })
     })()
-    return () => { if (unsub) { try { unsub.remove() } catch (e) {} } }
+    return () => {
+      if (toastTimer) clearTimeout(toastTimer)
+      if (unsub) { try { unsub.remove() } catch (e) {} }
+    }
   }, [])
 
   if (!ready) {
@@ -145,6 +174,8 @@ export default function App() {
         )}
       </Boundary>
       {!locked && ready && showTabBar && <TabBar route={route} />}
+      {!locked && ready && <RecoveryKeyModal />}
+      {backToast && <div className="back-toast">App se bahar nikalne ke liye dubara Back dabayein</div>}
     </div>
   )
 }

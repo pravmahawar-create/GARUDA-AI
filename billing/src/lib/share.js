@@ -35,7 +35,7 @@ export function generateBillEmailSubject(invoice) {
 }
 
 async function buildPdfFile(invoice, company, customer) {
-  const bytes = await buildInvoicePdf(invoice, company || {}, customer || {}, invoice?.templateId || 'classic')
+  const bytes = await buildInvoicePdf(invoice, company || {}, customer || {}, invoice?.templateId || company?.templateId || 'premium')
   return new File([new Blob([bytes], { type: 'application/pdf' })], `Bill-${invoice?.invoiceNo || 'bill'}.pdf`, { type: 'application/pdf' })
 }
 
@@ -49,16 +49,28 @@ function arrayBufferToBase64(buffer) {
   return btoa(binary)
 }
 
+async function cleanupOldShareFiles() {
+  try {
+    const dir = await Filesystem.readdir({ path: 'garuda-share', directory: Directory.Cache })
+    const files = (dir && dir.files) || []
+    if (files.length > 8) {
+      for (const f of files.slice(0, files.length - 4)) {
+        const name = typeof f === 'string' ? f : f.name
+        if (name) await Filesystem.deleteFile({ path: 'garuda-share/' + name, directory: Directory.Cache }).catch(() => {})
+      }
+    }
+  } catch (e) { /* ignore if folder does not exist yet */ }
+}
+
 async function shareFilesNative(files, text, title) {
   const uris = []
-  const writePaths = []
   try {
+    await cleanupOldShareFiles()
     for (const f of files) {
-      const name = f.name || ('share-' + Date.now())
+      const safeName = String(f.name || ('share-' + Date.now())).replace(/[^a-zA-Z0-9._-]/g, '_')
       const buf = await f.arrayBuffer()
-      const path = 'garuda-share/' + name
+      const path = 'garuda-share/' + Date.now() + '-' + safeName
       await Filesystem.writeFile({ path, data: arrayBufferToBase64(buf), directory: Directory.Cache, recursive: true })
-      writePaths.push(path)
       const res = await Filesystem.getUri({ path, directory: Directory.Cache })
       uris.push(res.uri)
     }
@@ -71,12 +83,6 @@ async function shareFilesNative(files, text, title) {
     const msg = e && e.message ? e.message : String(e)
     if (/cancel/i.test(msg)) return { ok: false, cancelled: true, message: 'Share cancelled' }
     return { ok: false, message: msg }
-  } finally {
-    for (const path of writePaths) {
-      try {
-        await Filesystem.deleteFile({ path, directory: Directory.Cache })
-      } catch (e) { /* ignore cleanup errors */ }
-    }
   }
 }
 
@@ -113,6 +119,41 @@ function downloadFile(file) {
   a.click()
   a.remove()
   URL.revokeObjectURL(url)
+}
+
+export async function openInvoicePdf(invoice, company, customer) {
+  try {
+    const file = await buildPdfFile(invoice, company, customer)
+    if (Capacitor.isNativePlatform() && window.Capacitor?.Plugins?.PdfOpener) {
+      await cleanupOldShareFiles()
+      const safeName = String(file.name || ('Bill-' + Date.now() + '.pdf')).replace(/[^a-zA-Z0-9._-]/g, '_')
+      const buf = await file.arrayBuffer()
+      const path = 'garuda-share/' + Date.now() + '-' + safeName
+      await Filesystem.writeFile({ path, data: arrayBufferToBase64(buf), directory: Directory.Cache, recursive: true })
+      const res = await Filesystem.getUri({ path, directory: Directory.Cache })
+      const openRes = await window.Capacitor.Plugins.PdfOpener.openPdf({ uri: res.uri })
+      if (openRes && openRes.opened) {
+        return { ok: true, message: 'PDF khul gaya' }
+      }
+      // No PDF viewer installed — fall back to Android share sheet
+      const shareRes = await Share.share({
+        title: `Bill-${invoice?.invoiceNo || ''}`,
+        dialogTitle: `Bill-${invoice?.invoiceNo || ''}`,
+        files: [res.uri]
+      })
+      return { ok: Boolean(shareRes && shareRes.completed), cancelled: Boolean(shareRes && !shareRes.completed) }
+    }
+    const url = URL.createObjectURL(file)
+    const opened = typeof window !== 'undefined' && window.open ? window.open(url, '_blank') : null
+    if (!opened) {
+      downloadFile(file)
+      return { ok: true, message: 'PDF download ho gaya — file se khol sakte hain' }
+    }
+    setTimeout(() => URL.revokeObjectURL(url), 60000)
+    return { ok: true, message: 'PDF khul gaya' }
+  } catch (e) {
+    return { ok: false, message: e && e.message ? e.message : String(e) }
+  }
 }
 
 export async function shareInvoicePdf(invoice, company, customer) {

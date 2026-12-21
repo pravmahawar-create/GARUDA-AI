@@ -1,16 +1,17 @@
 const express = require("express");
 const tenantMembershipService = require("../services/tenantMembershipService");
 const saasBillingService = require("../services/saasBillingService");
+const { requireAuthenticatedContext } = require("../middleware/founderAuthHelper");
 
 const router = express.Router();
+router.use(requireAuthenticatedContext);
 
 function getTenantId(req) {
-  return (
-    req.garudaContext?.tenantId ||
-    req.get("x-garuda-tenant-id") ||
-    req.query.tenantId ||
-    "tenant_founder_core"
-  );
+  const ctx = req.garudaContext;
+  if (ctx && ctx.role === "platform_founder" && req.get("x-garuda-tenant-id")) {
+    return String(req.get("x-garuda-tenant-id"));
+  }
+  return ctx && ctx.tenantId ? String(ctx.tenantId) : null;
 }
 
 // GET /api/tenants/current - Workspace summary and seat limits

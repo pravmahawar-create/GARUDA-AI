@@ -1,6 +1,8 @@
 const assert = require("assert");
 const http = require("http");
 const express = require("express");
+process.env.FOUNDER_ADMIN_KEY = process.env.FOUNDER_ADMIN_KEY || "test_founder_pipeline_key";
+const authContextMiddleware = require("../middleware/authContextMiddleware");
 const revenueRoutes = require("./revenueRoutes");
 
 async function testRevenuePipelineRoutes() {
@@ -8,18 +10,24 @@ async function testRevenuePipelineRoutes() {
 
   const app = express();
   app.use(express.json());
+  app.use(authContextMiddleware);
   app.use("/api/revenue", revenueRoutes);
 
   const server = http.createServer(app);
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const port = server.address().port;
   const baseUrl = `http://127.0.0.1:${port}/api/revenue`;
+  const authHeaders = { "x-founder-key": process.env.FOUNDER_ADMIN_KEY };
 
   try {
+    // Unauthenticated access rejected with 401 (S-08)
+    const unauth = await fetch(`${baseUrl}/pipeline/metrics`);
+    assert.strictEqual(unauth.status, 401);
+
     // 1. Ingest Lead
     const ingestRes = await fetch(`${baseUrl}/pipeline/ingest`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...authHeaders },
       body: JSON.stringify({
         businessName: "Shree Krishna Traders",
         contactName: "Ramesh Sharma",
@@ -37,14 +45,14 @@ async function testRevenuePipelineRoutes() {
     console.log("✔ POST /api/revenue/pipeline/ingest passed");
 
     // 2. Qualify
-    const qualRes = await fetch(`${baseUrl}/pipeline/qualify/${pipelineId}`, { method: "POST" });
+    const qualRes = await fetch(`${baseUrl}/pipeline/qualify/${pipelineId}`, { method: "POST", headers: authHeaders });
     const qualJson = await qualRes.json();
     assert.strictEqual(qualRes.status, 200);
     assert.strictEqual(qualJson.data.qualification.status, "QUALIFIED");
     console.log("✔ POST /api/revenue/pipeline/qualify/:id passed");
 
     // 3. Demonstrate
-    const demoRes = await fetch(`${baseUrl}/pipeline/demonstrate/${pipelineId}`, { method: "POST" });
+    const demoRes = await fetch(`${baseUrl}/pipeline/demonstrate/${pipelineId}`, { method: "POST", headers: authHeaders });
     const demoJson = await demoRes.json();
     assert.strictEqual(demoRes.status, 200);
     assert.ok(demoJson.data.demonstration.demoUrl);
@@ -53,7 +61,7 @@ async function testRevenuePipelineRoutes() {
     // 4. Propose
     const propRes = await fetch(`${baseUrl}/pipeline/propose/${pipelineId}`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...authHeaders },
       body: JSON.stringify({ amountINR: 1999 })
     });
     const propJson = await propRes.json();
@@ -62,7 +70,7 @@ async function testRevenuePipelineRoutes() {
     console.log("✔ POST /api/revenue/pipeline/propose/:id passed");
 
     // 5. Checkout
-    const checkRes = await fetch(`${baseUrl}/pipeline/checkout/${pipelineId}`, { method: "POST" });
+    const checkRes = await fetch(`${baseUrl}/pipeline/checkout/${pipelineId}`, { method: "POST", headers: authHeaders });
     const checkJson = await checkRes.json();
     assert.strictEqual(checkRes.status, 200);
     assert.ok(checkJson.data.checkout.upiString);
@@ -71,7 +79,7 @@ async function testRevenuePipelineRoutes() {
     // 6. Verify Payment (Negative test: unverified claim)
     const negPayRes = await fetch(`${baseUrl}/pipeline/verify-payment/${pipelineId}`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...authHeaders },
       body: JSON.stringify({ claimText: "Payment ho gaya" })
     });
     assert.strictEqual(negPayRes.status, 400);
@@ -80,7 +88,7 @@ async function testRevenuePipelineRoutes() {
     // 7. Verify Payment (Positive test: authoritative UTR)
     const posPayRes = await fetch(`${baseUrl}/pipeline/verify-payment/${pipelineId}`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...authHeaders },
       body: JSON.stringify({ utr: "528994829103", authoritative: true, amountINR: 1999 })
     });
     const posPayJson = await posPayRes.json();
@@ -89,7 +97,7 @@ async function testRevenuePipelineRoutes() {
     console.log("✔ POST /api/revenue/pipeline/verify-payment/:id approved authoritative UTR with HTTP 200");
 
     // 8. Deliver
-    const delivRes = await fetch(`${baseUrl}/pipeline/deliver/${pipelineId}`, { method: "POST" });
+    const delivRes = await fetch(`${baseUrl}/pipeline/deliver/${pipelineId}`, { method: "POST", headers: authHeaders });
     const delivJson = await delivRes.json();
     assert.strictEqual(delivRes.status, 200);
     assert.strictEqual(delivJson.data.delivery.delivered, true);
@@ -97,12 +105,12 @@ async function testRevenuePipelineRoutes() {
     console.log("✔ POST /api/revenue/pipeline/deliver/:id generated delivery package with verified SHA-256");
 
     // 9. Status & Metrics
-    const statusRes = await fetch(`${baseUrl}/pipeline/status/${pipelineId}`);
+    const statusRes = await fetch(`${baseUrl}/pipeline/status/${pipelineId}`, { headers: authHeaders });
     const statusJson = await statusRes.json();
     assert.strictEqual(statusRes.status, 200);
     assert.strictEqual(statusJson.data.currentStage, "DELIVER");
 
-    const metricsRes = await fetch(`${baseUrl}/pipeline/metrics`);
+    const metricsRes = await fetch(`${baseUrl}/pipeline/metrics`, { headers: authHeaders });
     const metricsJson = await metricsRes.json();
     assert.strictEqual(metricsRes.status, 200);
     assert(metricsJson.data.totalRevenueVerifiedINR >= 1999);

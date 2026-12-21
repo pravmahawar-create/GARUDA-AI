@@ -375,8 +375,6 @@ async function activateSubscription({
     }
   };
 
-  memorySubscriptions.set(tenantId, subDoc);
-
   // Update memory meter limits
   const periodMonth = getCurrentMonthPeriod();
   const key = `${tenantId}:${periodMonth}`;
@@ -386,7 +384,6 @@ async function activateSubscription({
     maxGenerationsPerMonth: planInfo.limits.maxGenerationsPerMonth,
     maxProjects: planInfo.limits.maxProjects
   };
-  memoryUsageMeters.set(key, meter);
 
   if (isDbConnected()) {
     try {
@@ -428,10 +425,14 @@ async function activateSubscription({
         },
         { upsert: true }
       );
-    } catch {
-      // Graceful fallback
+    } catch (dbErr) {
+      console.error("[SAAS_BILLING_CRITICAL] activateSubscription DB persistence failed:", dbErr && dbErr.message ? dbErr.message : dbErr);
+      throw new Error("Subscription activation could not be persisted to database: " + (dbErr && dbErr.message ? dbErr.message : "DB_ERROR"));
     }
   }
+
+  memorySubscriptions.set(tenantId, subDoc);
+  memoryUsageMeters.set(key, meter);
 
   return {
     success: true,

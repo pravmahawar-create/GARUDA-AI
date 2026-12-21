@@ -13,6 +13,7 @@
   --gold-ink: #8A6A2E;
 
   /* deep charcoal for text */
+  --ink: #111827;
   --steel: #4A4E56;
   --steel-2: #7A7E85;
   --muted: #6B7280;
@@ -48,22 +49,45 @@
 }
 
 /* ========== BASE STYLES ========== */
-* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-html, body { margin: 0; padding: 0; }
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none; user-select: none; }
+input, textarea, select { user-select: auto; -webkit-user-select: auto; }
+html, body, #root { margin: 0; padding: 0; height: 100%; overflow: hidden; overscroll-behavior: none; }
 body {
   background: var(--bg);
   color: var(--ink);
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Noto Sans Devanagari', sans-serif;
-  overscroll-behavior-y: none;
+  overscroll-behavior: none;
 }
-.app { max-width: 460px; margin: 0 auto; min-height: 100dvh; }
-.screen { padding: 0 14px calc(72px + env(safe-area-inset-bottom)); }
+.app {
+  max-width: 500px;
+  margin: 0 auto;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  position: relative;
+}
+.screen-wrap {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+}
+.screen { padding: 0 14px calc(95px + env(safe-area-inset-bottom)); }
 .boot, .center { text-align: center; color: var(--muted); padding: 40px 0; }
 
 /* ========== TOP BAR ========== */
 .topbar {
+  position: sticky;
+  top: 0;
+  z-index: 40;
   display: flex; align-items: center; gap: 10px;
   padding: 14px 4px 12px;
+  background: rgba(250, 251, 252, 0.92);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  flex-shrink: 0;
 }
 .brand { display: flex; align-items: center; gap: 10px; }
 .brand-mark {
@@ -164,7 +188,7 @@ body {
 /* Company picker sheet */
 .sheet {
   position: fixed; inset: 0; background: rgba(0,0,0,.4); display: flex;
-  align-items: flex-end; justify-content: center; z-index: 50;
+  align-items: flex-end; justify-content: center; z-index: 100;
 }
 .sheet-inner {
   background: var(--surface); border-radius: var(--r-xl) var(--r-xl) 0 0;
@@ -183,10 +207,29 @@ body {
 
 /* ========== TAB BAR PREMIUM ========== */
 .nav {
-  position: fixed; left: 50%; transform: translateX(-50%); bottom: 0; width: 100%; max-width: 560px;
-  z-index: 45;
-  background: var(--surface); border-top: 1px solid var(--line); padding: 8px 8px calc(10px + env(safe-area-inset-bottom));
+  position: fixed; left: 50%; transform: translateX(-50%); bottom: 0; width: 100%; max-width: 500px;
+  z-index: 50;
+  background: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-top: 1px solid var(--line); padding: 8px 8px calc(10px + env(safe-area-inset-bottom));
   display: grid; grid-template-columns: repeat(5, 1fr); gap: 2px;
+}
+.back-toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(84px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  z-index: 120;
+  background: rgba(17, 24, 39, 0.92);
+  color: #fff;
+  padding: 10px 16px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 600;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+  pointer-events: none;
+  white-space: nowrap;
 }
 .nav-btn {
   background: none; border: 0; cursor: pointer; color: var(--muted);
@@ -252,11 +295,6 @@ body {
   font-size: 10px; color: var(--muted-2); text-align: center; margin-top: 8px;
 }
 
-/* Modal classes */
-.modal-mask {
-  position: fixed; inset: 0; background: rgba(0, 0, 0, .4);
-  display: flex; align-items: flex-end; justify-content: center; z-index: 50;
-}
 .btn {
   background: none; border: 1px solid var(--line); border-radius: var(--r-sm);
   padding: 8px 14px; font-size: 14px; font-weight: 600; cursor: pointer;
@@ -580,7 +618,7 @@ body {
 
 /* ========== VOICE MODAL ========== */
 .modal-mask { position: fixed; inset: 0; background: rgba(10,20,15,.55); display: flex;
-  align-items: flex-end; justify-content: center; z-index: 50; }
+  align-items: flex-end; justify-content: center; z-index: 100; }
 .modal { background: var(--bg); width: 100%; max-width: 460px; border-radius: 20px 20px 0 0;
   padding: 18px 16px calc(20px + env(safe-area-inset-bottom)); max-height: 86dvh; overflow-y: auto; }
 .modal-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
@@ -628,3 +666,360 @@ body {
   color: var(--gold-ink);
 }
 .garuda-footer-sub { font-size: 9.5px; letter-spacing: 1.5px; text-transform: uppercase; color: var(--muted); }
+
+/* ========== BOXED GST TAX INVOICE TEMPLATE (EXACT FORMAT) ========== */
+.tp-taxinv-root {
+  background: #ffffff !important;
+  color: #111827 !important;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  font-size: 9.5px;
+  line-height: 1.35;
+  padding: 6px 2px;
+}
+
+.tp-taxinv-title {
+  text-align: center;
+  font-size: 15px;
+  font-weight: 700;
+  color: #1f2937;
+  margin-bottom: 6px;
+  letter-spacing: 0.01em;
+}
+
+.tp-taxinv-box {
+  border: 1px solid #374151;
+  background: #ffffff;
+}
+
+.tp-taxinv-seller {
+  padding: 7px 8px;
+}
+
+.tp-taxinv-company {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #111827;
+  margin-bottom: 2px;
+}
+
+.tp-taxinv-addr {
+  color: #374151;
+  margin-bottom: 3px;
+  word-break: break-word;
+}
+
+.tp-taxinv-seller-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  color: #1f2937;
+}
+
+.tp-taxinv-row-border {
+  border-top: 1px solid #374151;
+}
+
+.tp-taxinv-2col {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+
+.tp-taxinv-col {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.tp-taxinv-col-left {
+  border-right: 1px solid #374151;
+}
+
+.tp-taxinv-sec-hdr {
+  background: #e5e7eb;
+  color: #111827;
+  font-weight: 700;
+  padding: 3px 6px;
+  border-bottom: 1px solid #374151;
+  font-size: 9.5px;
+}
+
+.tp-taxinv-sec-hdr-plain {
+  color: #111827;
+  font-weight: 700;
+  padding: 4px 6px 2px;
+  font-size: 9.5px;
+}
+
+.tp-taxinv-sec-body {
+  padding: 5px 6px;
+  color: #1f2937;
+  flex: 1;
+}
+
+.tp-taxinv-bold {
+  font-weight: 700;
+  color: #111827;
+}
+
+.tp-taxinv-billto-meta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 8px;
+  margin-top: 4px;
+}
+
+.tp-taxinv-transport-split {
+  display: grid;
+  grid-template-columns: 1.2fr 0.8fr;
+  flex: 1;
+}
+
+.tp-taxinv-scroll-x {
+  width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  overscroll-behavior-y: none;
+  touch-action: pan-x;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+
+.tp-taxinv-scroll-x::-webkit-scrollbar {
+  display: none;
+}
+
+.tp-taxinv-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 9px;
+}
+
+.tp-taxinv-items {
+  border-top: 1px solid #374151;
+}
+
+.tp-taxinv-table th,
+.tp-taxinv-table td {
+  border: 1px solid #374151;
+  padding: 4px 4px;
+  vertical-align: top;
+  color: #111827;
+}
+
+.tp-taxinv-items th:first-child,
+.tp-taxinv-items td:first-child {
+  border-left: none;
+}
+
+.tp-taxinv-items th:last-child,
+.tp-taxinv-items td:last-child {
+  border-right: none;
+}
+
+.tp-taxinv-table thead th {
+  background: #f3f4f6 !important;
+  color: #111827 !important;
+  font-weight: 700;
+  text-align: left;
+  vertical-align: middle;
+}
+
+.tp-taxinv-table .c-center,
+.tp-taxinv-table th.c-center {
+  text-align: center;
+}
+
+.tp-taxinv-table .c-right,
+.tp-taxinv-table th.c-right {
+  text-align: right;
+}
+
+.tp-taxinv-subpct {
+  font-size: 8px;
+  color: #4b5563;
+}
+
+.tp-taxinv-note {
+  font-size: 8px;
+  color: #4b5563;
+}
+
+.tp-taxinv-total-row td {
+  background: #f9fafb;
+  font-weight: 700;
+}
+
+.tp-taxinv-bottom-split {
+  display: grid;
+  grid-template-columns: 1.55fr 1fr;
+}
+
+.tp-taxinv-tax-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.tp-taxinv-tax-tbl th:first-child,
+.tp-taxinv-tax-tbl td:first-child {
+  border-left: none;
+}
+
+.tp-taxinv-tax-tbl th:last-child,
+.tp-taxinv-tax-tbl td:last-child {
+  border-right: none;
+}
+
+.tp-taxinv-totals-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.tp-taxinv-kv {
+  display: grid;
+  grid-template-columns: 1fr 10px auto;
+  align-items: center;
+  padding: 3px 6px;
+  font-size: 9px;
+  color: #1f2937;
+}
+
+.tp-taxinv-grand-row {
+  border-top: 1px solid #374151;
+  border-bottom: 1px solid #374151;
+  font-weight: 700;
+  font-size: 9.5px;
+  color: #111827;
+  padding: 4px 6px;
+}
+
+.tp-taxinv-words-hdr {
+  border-top: none;
+  font-size: 9px;
+}
+
+.tp-taxinv-words-body {
+  padding: 4px 6px;
+  font-size: 9px;
+  color: #111827;
+  border-bottom: 1px solid #374151;
+  line-height: 1.3;
+}
+
+.tp-taxinv-rec-row {
+  padding-top: 4px;
+}
+
+.tp-taxinv-bank-body {
+  padding: 6px;
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  flex: 1;
+}
+
+.tp-taxinv-qr-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.tp-taxinv-qr-wrap img.tp-qr {
+  width: 58px;
+  height: 58px;
+  display: block;
+  border: 1px solid #d1d5db;
+}
+
+.tp-taxinv-upi-badge {
+  display: flex;
+  align-items: center;
+  margin-top: 2px;
+  font-size: 6.5px;
+  font-weight: 700;
+  border: 1px solid #d1d5db;
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.tp-taxinv-upi-badge .upi-tag {
+  background: #ffffff;
+  color: #1f2937;
+  padding: 1px 3px;
+}
+
+.tp-taxinv-upi-badge .pay-tag {
+  background: #22c55e;
+  color: #ffffff;
+  padding: 1px 3px;
+}
+
+.tp-taxinv-bank-lines {
+  font-size: 8.5px;
+  color: #1f2937;
+  line-height: 1.4;
+  min-width: 0;
+  word-break: break-word;
+}
+
+.tp-taxinv-sign-col {
+  justify-content: space-between;
+}
+
+.tp-taxinv-sign-body {
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+  flex: 1;
+  min-height: 70px;
+}
+
+.tp-taxinv-sign-space {
+  flex: 1;
+}
+
+.tp-taxinv-sign-label {
+  font-size: 9px;
+  color: #374151;
+  font-weight: 500;
+}
+
+@media (max-width: 480px) {
+  .tp-taxinv-bottom-split {
+    grid-template-columns: 1fr;
+  }
+  .tp-taxinv-tax-pane.tp-taxinv-col-left {
+    border-right: none;
+    border-bottom: 1px solid #374151;
+  }
+  .tp-taxinv-2col {
+    grid-template-columns: 1fr;
+  }
+  .tp-taxinv-col-left {
+    border-right: none;
+    border-bottom: 1px solid #374151;
+  }
+  .tp-taxinv-transport-split > .tp-taxinv-col-left {
+    border-right: 1px solid #374151;
+    border-bottom: none;
+  }
+  .tp-taxinv-items {
+    font-size: 7.5px;
+  }
+  .tp-taxinv-items th,
+  .tp-taxinv-items td {
+    padding: 3px 2px;
+    white-space: nowrap;
+  }
+  .tp-taxinv-items td:nth-child(2) {
+    white-space: normal;
+  }
+  .tp-taxinv-kv {
+    grid-template-columns: 95px 10px 1fr;
+  }
+}

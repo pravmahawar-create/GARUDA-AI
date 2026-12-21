@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { db, getStockLedger, applyStockOp, canonicalName, UNITS, getActiveCompany, getItems } from '../db'
+import { db, getStockLedger, applyStockOp, canonicalName, UNITS, getActiveCompany, getItems, enqueue } from '../db'
 import { inrFull } from '../lib/money'
 import { navigate } from '../App'
 import { Icon } from '../components/Icon'
@@ -33,26 +33,16 @@ export default function StockScreen() {
   const [showAdd, setShowAdd] = useState(false)
   const [f, setF] = useState({ name: '', unit: 'bag', rate: '', category: 'other', hsn: '' })
   const [drafts, setDrafts] = useState({})
+  const [dVeh, setDVeh] = useState('')
+  const [dWeight, setDWeight] = useState('')
+  const [dBags, setDBags] = useState('')
   const [dAdj, setDAdj] = useState('')
   const [showEdit, setShowEdit] = useState(false)
   const [company, setCompany] = useState(null)
 
-  useEffect(() => {
-    ;(async () => {
-      const comp = await getActiveCompany()
-      setCompany(comp)
-    })()
-  }, [])
-
-  const saveDetail = async (e) => {
-    setDetailItem(data)
-    setShowEdit(false)
-    setMsg('Item update ho gaya')
-    await refreshItems()
-  }
-
-  const refreshItems = async () => {
-    const all = await getItems(company ? company.id : null)
+  const refreshItems = async (compOverride = null) => {
+    const active = compOverride || company || await getActiveCompany()
+    const all = await getItems(active ? active.id : null)
     setItems(all)
     const map = {}
     for (const it of all) map[it.id] = Number(it.qty || 0)
@@ -60,12 +50,50 @@ export default function StockScreen() {
   }
 
   useEffect(() => {
-    refreshItems()
+    ;(async () => {
+      const comp = await getActiveCompany()
+      setCompany(comp)
+      await refreshItems(comp)
+    })()
   }, [])
+
+  useEffect(() => {
+    if (!detailItem && !showAdd && !voiceOpen) return
+    const onBack = (e) => {
+      if (voiceOpen) { setVoiceOpen(false); e.preventDefault(); return }
+      if (showAdd) { setShowAdd(false); e.preventDefault(); return }
+      if (detailItem) { setDetailItem(null); setLedger([]); refreshItems(); e.preventDefault() }
+    }
+    window.addEventListener('garuda:back', onBack)
+    return () => window.removeEventListener('garuda:back', onBack)
+  }, [detailItem, showAdd, voiceOpen])
+
+  const saveDetail = async (e) => {
+    e.preventDefault()
+    if (!detailItem) return
+    const fd = new FormData(e.target)
+    const name = String(fd.get('name') || '').trim()
+    if (!name) return setMsg('Item naam daalo')
+    const category = String(fd.get('category') || detailItem.category || 'other')
+    const data = {
+      name,
+      category,
+      unit: String(fd.get('unit') || detailItem.unit || 'bag'),
+      rate: Number(fd.get('rate')) || 0,
+      hsn: String(fd.get('hsn') || '').trim(),
+      bagWeight: category === 'cement' ? (detailItem.bagWeight || 50) : 0
+    }
+    await db.items.update(detailItem.id, data)
+    await enqueue('item', 'update', { id: detailItem.id, ...data })
+    setDetailItem({ ...detailItem, ...data })
+    setShowEdit(false)
+    setMsg('Item update ho gaya')
+    await refreshItems()
+  }
 
   const openDetail = async (item) => {
     setDetailItem(item)
-    const ledgerData = await getStockLedger(item.id)
+    const ledgerData = await getStockLedger(item.id, company ? company.id : null)
     setLedger(ledgerData)
   }
 
@@ -88,16 +116,26 @@ export default function StockScreen() {
     return 1
   }
 
-  const adjustQty = async (item, qty, sign) => {
+  const adjustQty = async (item, qty, sign, meta = {}) => {
     const n = Math.abs(Number(qty) || 0)
     if (!n) return
     const delta = sign * n
     const op = delta > 0 ? 'add' : 'subtract'
     try {
-      await applyStockOp({ name: item.name, qty: n, unit: item.unit, operation: op })
+      const active = company || await getActiveCompany()
+      await applyStockOp({
+        name: item.name,
+        qty: n,
+        unit: item.unit,
+        operation: op,
+        vehicleNo: String(meta.vehicleNo || '').trim().toUpperCase(),
+        weight: Number(meta.weight) || 0,
+        bags: Number(meta.bags) || 0,
+        companyId: active ? active.id : null
+      })
       setMsg(op === 'add' ? item.name + ' +' + n + ' ' + item.unit : item.name + ' -' + n + ' ' + item.unit)
-      await refreshItems()
-      if (detailItem) setLedger(await getStockLedger(item.id))
+      await refreshItems(active)
+      if (detailItem) setLedger(await getStockLedger(item.id, active ? active.id : null))
     } catch (e) {
       setMsg('Stock error: ' + (e && e.message ? e.message : e))
     }
@@ -105,18 +143,24 @@ export default function StockScreen() {
 
   const addItem = async () => {
     if (!f.name.trim()) return setMsg('Item naam daalo')
-    await db.items.add({
-      id: 'itm' + Date.now(),
+    const active = company || await getActiveCompany()
+    const newItem = {
+      id: 'itm' + Date.now() + Math.random().toString(36).slice(2, 5),
       name: f.name.trim(),
       unit: f.unit,
       rate: Number(f.rate) || 0,
       category: f.category,
-      hsn: f.hsn
-    })
+      hsn: String(f.hsn || '').trim(),
+      bagWeight: f.category === 'cement' ? 50 : 0,
+      qty: 0,
+      companyId: active ? active.id : ''
+    }
+    await db.items.put(newItem)
+    await enqueue('item', 'create', newItem)
     setF({ name: '', unit: 'bag', rate: '', category: 'other', hsn: '' })
     setShowAdd(false)
     setMsg('Item add ho gaya')
-    refreshItems()
+    await refreshItems(active)
   }
 
   const merged = []
@@ -179,11 +223,16 @@ export default function StockScreen() {
 
         <section className="card">
           <div className="card-title">Quick Adjust</div>
+          <div className="tr-grid" style={{ marginBottom: 6 }}>
+            <input className="input" placeholder="Vehicle No (e.g. MP20AB1234)" value={dVeh} onChange={(e) => setDVeh(e.target.value.toUpperCase())} />
+            <input className="input" inputMode="decimal" placeholder="Weight (kg)" value={dWeight} onChange={(e) => setDWeight(e.target.value)} />
+            <input className="input" inputMode="numeric" placeholder="Bags" value={dBags} onChange={(e) => setDBags(e.target.value)} />
+          </div>
           <div className="tr-grid">
-            <input className="input" inputMode="numeric" placeholder={'Kitna ' + detailItem.unit} value={dAdj} onChange={(e) => setDAdj(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { adjustQty(detailItem, dAdj, 1); setDAdj('') } }} />
+            <input className="input" inputMode="numeric" placeholder={'Kitna ' + detailItem.unit} value={dAdj} onChange={(e) => setDAdj(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { adjustQty(detailItem, dAdj, 1, { vehicleNo: dVeh, weight: dWeight, bags: dBags }); setDAdj(''); setDVeh(''); setDWeight(''); setDBags('') } }} />
             <div className="row-actions" style={{ margin: 0 }}>
-              <button className="btn" onClick={() => { adjustQty(detailItem, dAdj, 1); setDAdj('') }}><Icon name="plus" size={14} /> Add</button>
-              <button className="btn btn-ghost" onClick={() => { adjustQty(detailItem, dAdj, -1); setDAdj('') }}><Icon name="minus" size={14} /> Reduce</button>
+              <button className="btn" onClick={() => { adjustQty(detailItem, dAdj, 1, { vehicleNo: dVeh, weight: dWeight, bags: dBags }); setDAdj(''); setDVeh(''); setDWeight(''); setDBags('') }}><Icon name="plus" size={14} /> Add</button>
+              <button className="btn btn-ghost" onClick={() => { adjustQty(detailItem, dAdj, -1, { vehicleNo: dVeh, weight: dWeight, bags: dBags }); setDAdj(''); setDVeh(''); setDWeight(''); setDBags('') }}><Icon name="minus" size={14} /> Reduce</button>
             </div>
           </div>
         </section>
@@ -238,6 +287,11 @@ export default function StockScreen() {
               {t.supplierName && <div className="ip-muted">Supplier: {t.supplierName}</div>}
               {t.invoiceNo && <div className="ip-muted">Invoice: {t.invoiceNo}</div>}
               {t.vehicleNo && <div className="ip-muted">Vehicle: {t.vehicleNo}</div>}
+              {(t.weight > 0 || t.bags > 0) && (
+                <div className="ip-muted">
+                  {t.weight > 0 ? `Weight: ${t.weight} kg` : ''}{t.weight > 0 && t.bags > 0 ? ' · ' : ''}{t.bags > 0 ? `Bags: ${t.bags}` : ''}
+                </div>
+              )}
               {t.notes && <div className="ip-muted">{t.notes}</div>}
             </div>
           ))}

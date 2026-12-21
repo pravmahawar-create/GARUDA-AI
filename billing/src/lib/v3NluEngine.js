@@ -123,7 +123,7 @@ export function processV3NluTurn(text, convo, parsedHint, ctx = {}) {
       }
     }
 
-    // Pattern B: Text Correction ("ACC nahi UltraTech", "sugar nahi salt", "Ravi nahi Ramesh")
+    // Pattern B: Text Correction ("ACC nahi UltraTech", "sugar nahi salt", "Party A nahi Party B")
     const textCorrMatch = lower.match(/\b([a-z0-9\s]+?)\s+(?:nahi|nahin|nhi|galat)\s+([a-z0-9\s]+)\b/i)
     if (textCorrMatch && !/\d/.test(lower)) {
       const p1 = cleanTrailingWords(textCorrMatch[1])
@@ -166,7 +166,7 @@ export function processV3NluTurn(text, convo, parsedHint, ctx = {}) {
     return {
       handled: true,
       type: 'NO_DRAFT_NEEDS_INFO',
-      message: 'Pehle bill draft ya item ka naam batao — jaise "Ravi ke naam 50 bag ACC cement".',
+      message: 'Pehle bill draft ya item ka naam batao — jaise "Party ke naam 50 bag ACC cement".',
       summary: 'No active draft session.'
     }
   }

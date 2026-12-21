@@ -12,7 +12,7 @@ const TABS = [
 
 export default function TabBar({ route }) {
   const base = route.split('?')[0]
-  const activeMap = { '#': 'home', '#/invoices': 'invoices', '#/stock': 'stock', '#/customers': 'customers', '#/settings': 'settings' }
+  const activeMap = { '#/': 'home', '#': 'home', '#/invoices': 'invoices', '#/stock': 'stock', '#/customers': 'customers', '#/settings': 'settings' }
   const activeId = activeMap[base] || null
 
   return (

@@ -1,12 +1,14 @@
 const express = require("express");
 const revenueController = require("../controllers/revenueController");
 const paymentLinkController = require("../controllers/paymentLinkController");
+const { requireAuthenticatedContext, requireFounderContext } = require("../middleware/founderAuthHelper");
 
 const router = express.Router();
+router.use(requireAuthenticatedContext);
 
 // Payment Link Routes
 router.get("/payment-link/config", paymentLinkController.config);
-router.post("/payment-link", paymentLinkController.generate);
+router.post("/payment-link", requireFounderContext, paymentLinkController.generate);
 
 router.get("/", revenueController.list);
 router.post("/", revenueController.create);

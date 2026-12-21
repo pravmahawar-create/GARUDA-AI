@@ -13,7 +13,7 @@ export default function OrdersScreen() {
 
   const openDetail = async (o) => {
     setDetail(o)
-    setTrips(await getOrderTrips(o.id))
+    setTrips(await getOrderTrips(o.companyId || null, o.id))
   }
 
   if (detail) {

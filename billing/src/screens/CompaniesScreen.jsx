@@ -69,7 +69,7 @@ export default function CompaniesScreen() {
       address: String(f.get('address') || '').trim(),
       phone: String(f.get('phone') || '').trim(),
       gstRate: Number(f.get('gstRate')) || 18,
-      templateId: editing?.templateId || 'classic',
+      templateId: editing?.templateId || 'premium',
       bankName: String(f.get('bankName') || '').trim(),
       bankHolder: String(f.get('bankHolder') || '').trim(),
       bankAccount: String(f.get('bankAccount') || '').trim(),

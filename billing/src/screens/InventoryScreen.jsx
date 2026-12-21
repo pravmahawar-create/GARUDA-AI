@@ -18,7 +18,7 @@ export default function InventoryScreen() {
   const [vehicles, setVehicles] = useState([])
   const [msg, setMsg] = useState('')
   const [arrivalOpen, setArrivalOpen] = useState(false)
-  const [form, setForm] = useState({ supplier: '', vehicleNo: '', item: '', qty: '', unit: 'bag', rate: '', supplierGstin: '', supplierPhone: '', supplierAddress: '' })
+  const [form, setForm] = useState({ supplier: '', vehicleNo: '', item: '', qty: '', unit: 'bag', weight: '', bags: '', rate: '', supplierGstin: '', supplierPhone: '', supplierAddress: '' })
   const [fileName, setFileName] = useState('')
   const [supplierMaster, setSupplierMaster] = useState([])
   const [company, setCompany] = useState(null)
@@ -57,12 +57,15 @@ export default function InventoryScreen() {
         sourceType: 'inward',
         supplierName: form.supplier.trim(),
         vehicleNo: form.vehicleNo.trim().toUpperCase() || '',
+        weight: Number(form.weight) || 0,
+        bags: Number(form.bags) || 0,
         rate: Number(form.rate) || 0
       })
       if (form.vehicleNo.trim()) {
         const existing = vehicles.find((v) => v.number === form.vehicleNo.trim().toUpperCase())
         if (!existing) await saveVehicle({ number: form.vehicleNo.trim().toUpperCase(), type: '', capacity: 0, unit: 'kg' })
       }
+      setForm({ supplier: '', vehicleNo: '', item: '', qty: '', unit: 'bag', weight: '', bags: '', rate: '', supplierGstin: '', supplierPhone: '', supplierAddress: '' })
       setArrivalOpen(false); setMsg('Arrival record ho gaya — supplier + stock + vehicle update')
       await refresh()
     } catch (err) { setMsg('Error: ' + (err && err.message ? err.message : err)) }
@@ -103,6 +106,7 @@ export default function InventoryScreen() {
               <div>
                 <span className="ip-muted">{t.date} · {t.vehicleNo ? 'Vehicle ' + t.vehicleNo : 'No vehicle'}</span>
                 <div style={{ fontWeight: 700 }}>{t.itemName} — {t.quantity > 0 ? '+' : ''}{t.quantity} {t.unit}</div>
+                {(t.weight > 0 || t.bags > 0) && <div className="ip-muted">{t.weight > 0 ? `Weight ${t.weight} kg` : ''}{t.weight > 0 && t.bags > 0 ? ' · ' : ''}{t.bags > 0 ? `Bags ${t.bags}` : ''}</div>}
                 {t.rate ? <div className="ip-muted">Rate {inrFull(t.rate)}/{t.unit}</div> : null}
               </div>
               <span className={`badge badge-${t.movementType === 'stock_in' || t.movementType === 'opening' ? 'ok' : 'warn'}`}>
@@ -188,6 +192,10 @@ export default function InventoryScreen() {
                   {['bag', 'kg', 'ton', 'piece', 'box', 'trolley'].map((u) => <option key={u} value={u}>{u}</option>)}
                 </select>
               </label>
+            </div>
+            <div className="tr-grid">
+              <label className="form-label">Weight (kg) <input className="input" inputMode="decimal" value={form.weight} onChange={(e) => setForm({ ...form, weight: e.target.value })} placeholder="auto / manual" /></label>
+              <label className="form-label">Bags <input className="input" inputMode="numeric" value={form.bags} onChange={(e) => setForm({ ...form, bags: e.target.value })} placeholder="auto / manual" /></label>
             </div>
             <label className="form-label">Rate ₹ <input className="input" inputMode="decimal" value={form.rate} onChange={(e) => setForm({ ...form, rate: e.target.value })} placeholder="optional" /></label>
             {msg && <div className="err">{msg}</div>}

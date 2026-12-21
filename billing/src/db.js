@@ -40,7 +40,7 @@ db.version(2).stores({
     gstRate: Number(get('gstRate', 18)) || 18,
     nextInvoiceNo: Number(get('nextInvoiceNo', 1)) || 1,
     nextKacchaNo: Number(get('nextKacchaNo', 1)) || 1,
-    templateId: 'classic',
+    templateId: 'premium',
     bankName: '', bankHolder: '', bankAccount: '', bankIfsc: '', upiId: '',
     createdAt: new Date().toISOString()
   }
@@ -50,7 +50,7 @@ db.version(2).stores({
   for (const inv of invoices) {
     inv.companyId = company.id
     inv.companyName = company.name
-    inv.templateId = 'classic'
+    inv.templateId = 'premium'
     inv.billType = inv.billType || 'gst'
     await tx.table('invoices').put(inv)
   }
@@ -399,7 +399,13 @@ export async function getOrders(companyId) {
 }
 export async function getOrderTrips(companyId, orderId) {
   const cid = companyId || await getActiveCompanyId()
-  return db.trips.toArray().then((rows) => rows.filter((r) => !r.companyId || r.companyId === (cid || '')))
+  const rows = await db.trips.toArray()
+  return rows.filter((r) => {
+    const companyMatch = !r.companyId || r.companyId === (cid || '')
+    if (!companyMatch) return false
+    if (orderId) return r.orderId === orderId
+    return true
+  })
 }
 
 export async function getSupplierList(companyId) {
@@ -558,7 +564,7 @@ export function defaultCompany() {
     gstRate: 18,
     nextInvoiceNo: 1,
     nextKacchaNo: 1,
-    templateId: 'classic',
+    templateId: 'premium',
     bankName: '', bankHolder: '', bankAccount: '', bankIfsc: '', upiId: '',
     createdAt: new Date().toISOString()
   }
@@ -673,24 +679,52 @@ export async function findStockItem(voiceName, companyId) {
 }
 
 export async function getStockQty(voiceName, companyId) {
-  const it = await findStockItem(voiceName, companyId)
+  const cid = companyId || await getActiveCompanyId()
+  const all = cid ? await db.items.toArray().then((items) => items.filter((it) => !it.companyId || it.companyId === cid)) : await db.items.toArray()
+  const vn = canonicalName(voiceName)
+  const vnAlias = aliasCanonical(voiceName)
+  const sizeMatch = (String(voiceName || '').match(/\d+mm/) || [])[0]
+  let total = 0
+  let matched = false
+  for (const it of all) {
+    const inn = canonicalName(it.name)
+    const innAlias = aliasCanonical(it.name)
+    const itSize = (String(it.name).match(/\d+mm/) || [])[0]
+    if (sizeMatch && itSize && itSize !== sizeMatch) continue
+    if (inn === vn || innAlias === vnAlias) {
+      total += Number(it.qty || 0)
+      matched = true
+    }
+  }
+  if (matched) return total
+  const it = await findStockItem(voiceName, cid)
   return it ? Number(it.qty || 0) : 0
 }
 
-export async function applyStockOp({ name, qty, unit, operation, sourceType = 'adjustment', supplierName = '', invoiceNo = '', gstStatus = 'unbilled', rate = 0, vehicleNo = '', referenceId = '', notes = '', companyId }) {
+const INVALID_STOCK_NAMES = new Set([
+  'stock', 'stok', 'add', 'minus', 'mines', 'mine', 'substract', 'subtract',
+  'item', 'items', 'karo', 'kar', 'do', 'set', 'update', 'query', 'check',
+  'batao', 'dikhao', 'bag', 'bori', 'kg', 'kilo', 'ton', 'tonne', 'piece',
+  'pcs', 'quintal', 'qtl', 'truck', 'material', 'maal', 'saman'
+])
+
+export async function applyStockOp({ name, qty, unit, operation, sourceType = 'adjustment', supplierName = '', invoiceNo = '', gstStatus = 'unbilled', rate = 0, vehicleNo = '', weight = 0, bags = 0, referenceId = '', notes = '', companyId }) {
   const n = Number(qty) || 0
-  if (!name || n <= 0) throw new Error('Invalid stock entry')
+  const cleanItemName = String(name || '').trim()
+  if (!cleanItemName || cleanItemName.length < 2 || INVALID_STOCK_NAMES.has(cleanItemName.toLowerCase()) || n <= 0) {
+    throw new Error('Invalid stock entry')
+  }
   const cid = companyId || await getActiveCompanyId()
-  let item = await findStockItem(name, cid)
+  let item = await findStockItem(cleanItemName, cid)
   if (!item) {
     item = {
       id: 'itm' + Date.now() + Math.random().toString(36).slice(2, 6),
-      name: String(name).trim(),
+      name: cleanItemName,
       unit: unit || 'bag',
       rate: Number(rate) || 0,
-      category: inferCategory(name),
+      category: inferCategory(cleanItemName),
       hsn: '',
-      bagWeight: inferCategory(name) === 'cement' ? 50 : 0,
+      bagWeight: inferCategory(cleanItemName) === 'cement' ? 50 : 0,
       qty: 0,
       companyId: cid
     }
@@ -707,6 +741,15 @@ export async function applyStockOp({ name, qty, unit, operation, sourceType = 'a
   await db.items.update(item.id, { qty: nextQty })
   await enqueue('item', 'update', { id: item.id, qty: nextQty })
 
+  const itemUnit = String(item.unit || unit || 'bag').toLowerCase()
+  const calcBags = Number(bags) || (itemUnit === 'bag' ? n : 0)
+  const calcWeight = Number(weight) || (
+    itemUnit === 'kg' ? n :
+    itemUnit === 'ton' ? n * 1000 :
+    itemUnit === 'quintal' ? n * 100 :
+    itemUnit === 'bag' ? n * (Number(item.bagWeight) || 50) : 0
+  )
+
   const movementType = op === 'subtract' ? 'stock_out' : 'stock_in'
   await db.stockTransactions.add({
     itemId: item.id,
@@ -720,6 +763,8 @@ export async function applyStockOp({ name, qty, unit, operation, sourceType = 'a
     gstStatus: op === 'subtract' ? 'gst' : gstStatus,
     rate: Number(rate) || Number(item.rate || 0),
     vehicleNo: vehicleNo || '',
+    weight: calcWeight,
+    bags: calcBags,
     date: new Date().toISOString().slice(0, 10),
     referenceId: referenceId || '',
     notes: notes || '',
@@ -757,6 +802,14 @@ export async function recordStockOutForInvoice(companyId, invoice, items) {
     if (!item) continue
     const qty = Number(line.qty || 0)
     if (qty <= 0) continue
+    const lineUnit = String(item.unit || line.unit || 'bag').toLowerCase()
+    const bags = Number(line.bags) || (lineUnit === 'bag' ? qty : 0)
+    const weight = Number(line.weight) || (
+      lineUnit === 'kg' ? qty :
+      lineUnit === 'ton' ? qty * 1000 :
+      lineUnit === 'quintal' ? qty * 100 :
+      lineUnit === 'bag' ? qty * (Number(item.bagWeight) || 50) : 0
+    )
     await db.items.update(item.id, { qty: Math.max(0, Number(item.qty || 0) - qty) })
     await db.stockTransactions.add({
       itemId: item.id,
@@ -769,7 +822,9 @@ export async function recordStockOutForInvoice(companyId, invoice, items) {
       invoiceNo: String(invoice.invoiceNo || ''),
       gstStatus: invoice.billType === 'kaccha' ? 'kaccha' : 'gst',
       rate: Number(line.rate || 0),
-      vehicleNo: '',
+      vehicleNo: (invoice.transport && invoice.transport.vehicleNo) || '',
+      weight,
+      bags,
       date: invoice.date || new Date().toISOString().slice(0, 10),
       referenceId: invoice.id,
       notes: 'Auto-deducted for invoice ' + invoice.invoiceNo,
@@ -777,6 +832,183 @@ export async function recordStockOutForInvoice(companyId, invoice, items) {
       createdAt: new Date().toISOString()
     })
   }
+}
+
+export async function deleteInvoiceZeroGap(invoiceIdOrNo, companyId = null, options = {}) {
+  const cid = companyId || await getActiveCompanyId()
+  const tables = [db.invoices, db.companies, db.items, db.stockTransactions, db.trips, db.payments, db.syncQueue, db.auditEvents]
+
+  return await db.transaction('rw', tables, async () => {
+    let target = null
+    if (invoiceIdOrNo) {
+      target = await db.invoices.get(String(invoiceIdOrNo))
+    }
+    if (!target && invoiceIdOrNo) {
+      const targetNum = parseInt(String(invoiceIdOrNo).replace(/^#/, ''), 10)
+      const scoped = cid
+        ? await db.invoices.where('companyId').equals(cid).toArray()
+        : await db.invoices.toArray()
+      const candidates = scoped.filter((inv) => {
+        if (options.billType && (inv.billType === 'kaccha' ? 'kaccha' : 'gst') !== options.billType) return false
+        if (String(inv.invoiceNo) === String(invoiceIdOrNo)) return true
+        if (!Number.isNaN(targetNum) && parseInt(inv.invoiceNo, 10) === targetNum) return true
+        return false
+      })
+      target = candidates[0] || null
+    }
+    if (!target) {
+      return { deleted: false, reason: 'not_found' }
+    }
+
+    const effectiveCid = target.companyId || cid
+    const billType = target.billType === 'kaccha' ? 'kaccha' : 'gst'
+    const deletedNo = String(target.invoiceNo || '')
+    const deletedNum = parseInt(deletedNo, 10)
+    const isPurchase = target.direction === 'purchase'
+
+    // 1. Reverse stock deduction/addition
+    const reversedItems = []
+    for (const line of (target.items || [])) {
+      const item = await findStockItem(line.name, effectiveCid)
+      if (!item) continue
+      const qty = Number(line.qty || 0)
+      if (qty <= 0) continue
+      const curQty = Number(item.qty || 0)
+      const nextQty = isPurchase ? Math.max(0, curQty - qty) : curQty + qty
+      await db.items.update(item.id, { qty: nextQty })
+      await enqueue('item', 'update', { id: item.id, qty: nextQty })
+      await db.stockTransactions.add({
+        itemId: item.id,
+        itemName: item.name,
+        quantity: qty,
+        unit: item.unit || line.unit || 'bag',
+        movementType: isPurchase ? 'stock_out' : 'stock_in',
+        sourceType: 'delete_reversal',
+        supplierName: '',
+        invoiceNo: deletedNo,
+        gstStatus: billType,
+        rate: Number(line.rate || 0),
+        vehicleNo: (target.transport && target.transport.vehicleNo) || '',
+        date: new Date().toISOString().slice(0, 10),
+        referenceId: target.id,
+        notes: 'Stock reversed on delete of invoice #' + deletedNo,
+        companyId: effectiveCid,
+        createdAt: new Date().toISOString()
+      })
+      reversedItems.push({ itemId: item.id, itemName: item.name, qty, nextQty })
+    }
+
+    // 2. Delete the invoice & its directly linked trips
+    await db.invoices.delete(target.id)
+    await enqueue('invoice', 'delete', { id: target.id, entity: 'invoice' })
+
+    const allTrips = effectiveCid
+      ? await db.trips.where('companyId').equals(effectiveCid).toArray()
+      : await db.trips.toArray()
+    for (const tr of allTrips) {
+      const matchById = tr.invoiceId ? tr.invoiceId === target.id : false
+      const matchLegacyNo = !tr.invoiceId && !tr.orderId && String(tr.invoiceNo || '') === deletedNo && (!tr.companyId || tr.companyId === effectiveCid) && (!tr.billType || tr.billType === billType)
+      if (matchById || matchLegacyNo) {
+        await db.trips.delete(tr.id)
+      }
+    }
+
+    // 3. Re-number subsequent invoices of same companyId & same billType so zero gap remains
+    const companyInvoices = effectiveCid
+      ? await db.invoices.where('companyId').equals(effectiveCid).toArray()
+      : await db.invoices.toArray()
+    const sameType = companyInvoices
+      .filter((inv) => (inv.billType === 'kaccha' ? 'kaccha' : 'gst') === billType)
+      .sort((a, b) => {
+        const na = parseInt(a.invoiceNo, 10) || 0
+        const nb = parseInt(b.invoiceNo, 10) || 0
+        if (na !== nb) return na - nb
+        return String(a.createdAt || '').localeCompare(String(b.createdAt || ''))
+      })
+
+    const renumbered = []
+    let maxNum = 0
+    const allPayments = effectiveCid
+      ? await db.payments.where('companyId').equals(effectiveCid).toArray()
+      : await db.payments.toArray()
+    const pendingSync = await db.syncQueue.where('synced').equals(0).toArray()
+
+    for (const inv of sameType) {
+      const curNum = parseInt(inv.invoiceNo, 10) || 0
+      if (!Number.isNaN(deletedNum) && curNum > deletedNum) {
+        const oldNo = inv.invoiceNo
+        const newNum = curNum - 1
+        const newNo = formatInvoiceNo(newNum)
+        inv.invoiceNo = newNo
+        await db.invoices.put(inv)
+        await enqueue('invoice', 'update', inv)
+
+        // Keep trips referencing this invoice consistent
+        for (const tr of allTrips) {
+          const matchById = tr.invoiceId ? tr.invoiceId === inv.id : false
+          const matchLegacyNo = !tr.invoiceId && String(tr.invoiceNo || '') === String(oldNo) && (!tr.billType || tr.billType === billType)
+          if (matchById || matchLegacyNo) {
+            await db.trips.update(tr.id, { invoiceNo: newNo })
+          }
+        }
+        // Keep payments referencing this invoice consistent
+        for (const pay of allPayments) {
+          if (pay.invoiceId === inv.id && pay.invoiceNo) {
+            await db.payments.update(pay.id, { invoiceNo: newNo })
+          }
+        }
+        // Keep queued sync payloads consistent
+        for (const sq of pendingSync) {
+          if (sq.entity === 'invoice' && sq.payload && sq.payload.id === inv.id) {
+            await db.syncQueue.update(sq.id, { payload: { ...sq.payload, invoiceNo: newNo } })
+          }
+        }
+
+        renumbered.push({ id: inv.id, oldNo, newNo })
+        if (newNum > maxNum) maxNum = newNum
+      } else {
+        if (curNum > maxNum) maxNum = curNum
+      }
+    }
+
+    // 4. Update company's nextInvoiceNo / nextKacchaNo counter cleanly
+    const comp = effectiveCid ? await db.companies.get(effectiveCid) : null
+    const nextCounter = Math.max(1, maxNum + 1)
+    if (comp) {
+      const key = billType === 'kaccha' ? 'nextKacchaNo' : 'nextInvoiceNo'
+      await db.companies.update(comp.id, { [key]: nextCounter })
+    }
+
+    // 5. Log audit event
+    await recordAuditEvent({
+      companyId: effectiveCid,
+      action: 'deleteInvoiceZeroGap',
+      payload: {
+        deletedId: target.id,
+        deletedInvoiceNo: deletedNo,
+        customerName: target.customerName || '',
+        billType,
+        reversedItems
+      },
+      result: {
+        renumberedCount: renumbered.length,
+        renumbered,
+        nextBillNo: formatInvoiceNo(nextCounter)
+      }
+    })
+
+    return {
+      deleted: true,
+      deletedId: target.id,
+      deletedInvoiceNo: deletedNo,
+      billType,
+      customerName: target.customerName || '',
+      renumberedCount: renumbered.length,
+      renumbered,
+      reversedItems,
+      nextBillNo: formatInvoiceNo(nextCounter)
+    }
+  })
 }
 
 export const UNITS = ['bag', 'kg', 'quintal', 'ton', 'piece', 'truck', 'job', 'no']

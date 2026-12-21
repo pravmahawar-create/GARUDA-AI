@@ -3,6 +3,7 @@ const mongoose = require("mongoose");
 const BillingCustomerSchema = new mongoose.Schema(
   {
     id: { type: String, required: true, unique: true },
+    tenantId: { type: String, index: true },
     name: { type: String, required: true },
     mobile: String,
     gstin: String,

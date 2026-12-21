@@ -7,9 +7,11 @@ export const CORE_UNITS = {
   kg: 'kg', kilo: 'kg', kgg: 'kg',
   gram: 'gram', g: 'gram', gm: 'gram',
   piece: 'piece', pcs: 'piece', pieces: 'piece',
-  box: 'box', packet: 'packet', pack: 'packet',
+  dozen: 'dozen', darjan: 'dozen',
+  box: 'box', carton: 'box', peti: 'box', packet: 'packet', pack: 'packet',
+  bundle: 'bundle', set: 'set', roll: 'roll',
   litre: 'litre', liter: 'litre', ltr: 'litre',
-  meter: 'meter', metre: 'meter',
+  meter: 'meter', metre: 'meter', feet: 'feet', ft: 'feet',
   ton: 'ton', tan: 'ton', tonne: 'ton', quintal: 'quintal', qtl: 'quintal'
 }
 
@@ -36,7 +38,7 @@ const BUILDING_MATERIAL = {
     steel: 'steel', sariya: 'steel', sariyaa: 'steel', rod: 'steel', tmt: 'steel',
     sand: 'other', ret: 'other', bricks: 'other', eent: 'other', int: 'other'
   },
-  stockHint: /(stock|stok|aaya hai|aayi hai|aa gaya|aa gayi|aagaya|aagayi|pahunch|pahonch|add karo|add kar do|daal do|dalo|jod|jodo|jod do|badh|badha|minus|mines|mine|kam karo|ghata|nikal|nikaal|hatao|becha|bech diya|bech diye|gaadi|gadi|vehicle|inward|history|last\s*(?:incoming|entry)|kis\s*gaadi|kitna\s*aaya|kitna\s*aayi|kitni\s*aaya|kitni\s*aayi|\baaya\b|\baayi\b|\baaye\b|(cement|sariya|steel|tmt|sand|bricks|eent).*(kitna|kitni|kitne)|(kitna|kitni|kitne|total).*(cement|sariya|steel|tmt|bori|stock)|kitni\s*bori|padi\s*hai|pada\s*hai)/i
+  stockHint: /(stock|stok|aaya hai|aayi hai|aa gaya|aa gayi|aagaya|aagayi|pahunch|pahonch|add karo|add kar do|daal do|dalo|jod|jodo|jod do|badh|badha|minus|mines|mine|substract|subtract|kam karo|ghata|nikal|nikaal|hatao|becha|bech diya|bech diye|gaadi|gadi|vehicle|inward|history|last\s*(?:incoming|entry)|kis\s*gaadi|kitna\s*aaya|kitna\s*aayi|kitni\s*aaya|kitni\s*aayi|\baaya\b|\baayi\b|\baaye\b|(cement|sariya|steel|tmt|sand|bricks|eent).*(kitna|kitni|kitne)|(kitna|kitni|kitne|total).*(cement|sariya|steel|tmt|bori|stock)|kitni\s*bori|padi\s*hai|pada\s*hai)/i
 }
 
 // Minimal proof profile: proves the parser is domain-aware without adding grocery business logic.

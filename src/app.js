@@ -176,7 +176,7 @@ app.use("/api/track", safeRoute("./routes/trackingRoutes", "/api/track"));
 app.use("/api/merchant-billing", require("./routes/billingRoutes"));
 // Backward-compatibility router dispatch for legacy merchant endpoints under /api/billing
 app.use("/api/billing", (req, res, next) => {
-  if (["/voice", "/stt", "/tts", "/gst-verify", "/sync", "/ocr"].some((p) => req.path.startsWith(p))) {
+  if (["/voice", "/stt", "/tts", "/gst-verify", "/sync", "/ocr", "/register-device"].some((p) => req.path.startsWith(p))) {
     return require("./routes/billingRoutes")(req, res, next);
   }
   next();

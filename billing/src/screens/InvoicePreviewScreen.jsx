@@ -1,9 +1,9 @@
 import React, { useEffect, useState } from 'react'
-import { db, enqueue } from '../db'
+import { db, enqueue, deleteInvoiceZeroGap } from '../db'
 import { buildKhataPdf } from '../lib/pdf'
 import { inrFull } from '../lib/money'
 import { upiQrDataUrl } from '../lib/upi'
-import { shareInvoicePdf, shareInvoiceWhatsApp, shareInvoiceEmail, shareInvoiceText, copyBillText, generateBillText, generateBillShareMessage, generateBillEmailSubject } from '../lib/share'
+import { openInvoicePdf, shareInvoicePdf, shareInvoiceWhatsApp, shareInvoiceEmail, shareInvoiceText, copyBillText, shareFile as shareFileNative } from '../lib/share'
 import InvoicePaper from '../components/InvoicePaper'
 import { navigate } from '../App'
 import { Icon } from '../components/Icon'
@@ -11,8 +11,12 @@ import { Icon } from '../components/Icon'
 const dataUrlToBlob = (url) => fetch(url).then((r) => r.blob())
 
 export default function InvoicePreviewScreen() {
-  const id = new URLSearchParams(window.location.hash.split('?')[1] || '').get('id')
+  const hashQuery = window.location.hash.split('?')[1] || ''
+  const params = new URLSearchParams(hashQuery)
+  const id = params.get('id')
+  const autoShare = params.get('share') === '1'
   const [invoice, setInvoice] = useState(null)
+  const [notFound, setNotFound] = useState(false)
   const [customer, setCustomer] = useState(null)
   const [company, setCompany] = useState(null)
   const [status, setStatus] = useState('')
@@ -20,9 +24,11 @@ export default function InvoicePreviewScreen() {
   const [confirmDelete, setConfirmDelete] = useState(null)
 
   const reload = async () => {
+    setNotFound(false)
+    if (!id) { setNotFound(true); return }
     const inv = await db.invoices.get(id)
+    if (!inv) { setInvoice(null); setNotFound(true); return }
     setInvoice(inv)
-    if (!inv) return
     setCustomer(await db.customers.get(inv.customerId))
     const comp = await db.companies.get(inv.companyId)
     setCompany(comp || {
@@ -32,12 +38,34 @@ export default function InvoicePreviewScreen() {
       address: '',
       phone: '',
       gstRate: inv.totals?.gstRate ?? 18,
-      templateId: inv.templateId || 'classic',
+      templateId: inv.templateId || 'premium',
       ...(inv.bank || {})
     })
   }
 
   useEffect(() => { reload() }, [id])
+
+  useEffect(() => {
+    if (autoShare && invoice && company) {
+      sharePdf()
+    }
+  }, [autoShare, invoice?.id, company?.id])
+
+  if (notFound) {
+    return (
+      <div className="screen">
+        <header className="topbar backbar">
+          <button className="back" onClick={() => navigate('#/invoices')}>‹</button>
+          <div className="top-title">Bill Preview</div>
+        </header>
+        <div className="empty">
+          <div className="empty-title">Bill nahi mila</div>
+          <div className="empty-sub">Ho sakta hai yeh bill delete ho gaya ho.</div>
+          <button className="primary" style={{ marginTop: 12 }} onClick={() => navigate('#/invoices')}>Bills list dekho</button>
+        </div>
+      </div>
+    )
+  }
 
   if (!invoice || !company) return <div className="screen"><div className="center">Loading…</div></div>
 
@@ -56,6 +84,17 @@ export default function InvoicePreviewScreen() {
       a.download = file.name
       a.click()
       URL.revokeObjectURL(url)
+    }
+  }
+
+  const openPdf = async () => {
+    setStatus('PDF khol raha hoon…')
+    try {
+      const res = await openInvoicePdf(invoice, company, customer)
+      setStatus(res.ok ? (res.message || 'Done') : (res.cancelled ? '' : 'PDF error: ' + res.message))
+    } catch (e) {
+      console.error('[GARUDA] pdf open error:', e)
+      setStatus('PDF kholne mein problem hui. Dobara try karein.')
     }
   }
 
@@ -124,8 +163,8 @@ export default function InvoicePreviewScreen() {
         : await db.payments.where('customerId').equals(invoice.customerId).toArray()
       const bytes = await buildKhataPdf(customer, invs, pays, company)
       const file = new File([new Blob([bytes], { type: 'application/pdf' })], `Khata-${customer?.name || 'customer'}.pdf`, { type: 'application/pdf' })
-      await shareFile(file)
-      setStatus('Khata share ho gaya')
+      const res = await shareFileNative(file, `Khata - ${customer?.name || ''}`)
+      setStatus(res.ok ? (res.message || 'Khata share ho gaya') : (res.cancelled ? '' : 'Khata share error: ' + (res.message || '')))
     } catch (e) {
       setStatus('Error: ' + e.message)
     }
@@ -139,10 +178,8 @@ export default function InvoicePreviewScreen() {
         if (qr) {
           const blob = await dataUrlToBlob(qr)
           const file = new File([blob], 'upi-qr.png', { type: 'image/png' })
-          if (navigator.canShare && navigator.canShare({ files: [file] })) {
-            await navigator.share({ files: [file], text, title: 'Baki reminder' })
-            return
-          }
+          const res = await shareFileNative(file, 'Baki reminder', text)
+          if (res.ok || res.cancelled) return
         }
       }
       const wa = 'https://wa.me/?text=' + encodeURIComponent(text)
@@ -162,8 +199,7 @@ export default function InvoicePreviewScreen() {
       setStatus('Bill cancel ho gaya (audit ke liye rakha hai).')
       await reload()
     } else {
-      await db.invoices.delete(id)
-      await enqueue('invoice', 'delete', { id, entity: 'invoice' })
+      await deleteInvoiceZeroGap(id, invoice.companyId)
       navigate('#/invoices')
     }
   }
@@ -205,10 +241,11 @@ export default function InvoicePreviewScreen() {
       )}
 
       <div className="actions">
+        {status && <div className="status" style={{ margin: '4px 0' }}>{status}</div>}
         <button className="primary big" onClick={shareWhatsApp}><Icon name="share" size={15} /> Share / WhatsApp</button>
         <div className="row-actions" style={{ justifyContent: 'stretch' }}>
           <button className="btn share-btn" onClick={shareEmail}><Icon name="mail" size={15} /> Email</button>
-          <button className="btn share-btn" onClick={sharePdf}><Icon name="file" size={15} /> PDF</button>
+          <button className="btn share-btn" onClick={openPdf}><Icon name="file" size={15} /> PDF</button>
           <button className="btn share-btn" onClick={shareText}><Icon name="share" size={15} /> Share Text</button>
           <button className="btn share-btn" onClick={copyText}><Icon name="copy" size={15} /> Copy</button>
         </div>
@@ -236,7 +273,6 @@ export default function InvoicePreviewScreen() {
           </div>
         </div>
       )}
-      {status && <div className="status">{status}</div>}
     </div>
   )
 }
