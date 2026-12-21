@@ -24,6 +24,24 @@ if (String(process.env.GARUDA_KEEPALIVE ?? "true").toLowerCase() !== "false") {
     app.listen(PORT, "0.0.0.0", async () => {
         console.log(`[GARUDA] GARUDA AI listening immediately on 0.0.0.0:${PORT} (Render Healthcheck Ready)`);
 
+        // Non-blocking Motilal Oswal moAPI auto-login on boot
+        try {
+            const { motilalAdapter } = require("./src/routes/brokerRoutes");
+            if (motilalAdapter && typeof motilalAdapter.ensureAuthenticated === "function") {
+                motilalAdapter.ensureAuthenticated().then((authRes) => {
+                    if (authRes.authenticated) {
+                        console.log(`[GARUDA] Motilal moAPI authenticated (${authRes.source || "TOTP"}) ✓`);
+                    } else {
+                        console.log(`[GARUDA] Motilal moAPI auto-login skipped: ${authRes.reason}`);
+                    }
+                }).catch((err) => {
+                    console.warn(`[GARUDA] Motilal moAPI auto-login failed (non-blocking): ${err.message}`);
+                });
+            }
+        } catch (e) {
+            console.warn("[GARUDA] Motilal moAPI boot hook error:", e.message);
+        }
+
         // Asynchronously connect to MongoDB in background
         const mongoConnected = await connectDB();
         console.log(`[GARUDA] Database status: ${mongoConnected ? "connected" : "degraded"}`);

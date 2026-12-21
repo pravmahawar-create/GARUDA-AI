@@ -7,7 +7,8 @@
  */
 
 const { DEFAULT_CONFIG, INTRADAY_SETUP_STATUS, canEnableIntradaySetup, getDefaultLogPath, getIstClock, containsPromiseWords } = require('./gqCopilotConfig');
-const { fetchGatedMarketData, defaultYahooFetcher } = require('./feedGate');
+const { fetchGatedMarketData, getDefaultMarketFetcher } = require('./feedGate');
+const { formatDataSourceLabel, shortSourceTag } = require('../motilalMarketData');
 const { evaluatePreRegisteredSetups, splitSessionBars } = require('./setupEngine');
 const { appendAlert, evaluateOpenAlerts, getMergedAlerts, computeHitRateStats, verifyHashChain } = require('./alertLedger');
 const { evaluateSessionGuard, formatSessionSummary } = require('./sessionGuard');
@@ -40,7 +41,7 @@ async function runInfoOnlyBriefing({
   dryRun = true,
   nowMs = Date.now(),
   dataDir = null,
-  fetcher = defaultYahooFetcher,
+  fetcher = getDefaultMarketFetcher(),
   telegramSender = defaultTelegramOwnerSender,
   ownerChatId = process.env.TELEGRAM_FOUNDER_CHAT_ID,
   maxDailyLossINR = DEFAULT_CONFIG.maxDailyLossINR
@@ -52,9 +53,17 @@ async function runInfoOnlyBriefing({
     try {
       const { feed, gate } = await fetchGatedMarketData(sym, { mode: 'INFO', interval: '5m', range: '5d', nowMs, fetcher });
       const pivots = computePivotLevels(feed.bars, clk.istDate);
-      snapshots[sym] = { price: feed.price, prevClose: feed.prevClose, lastTickAgeMin: gate.lastTickAgeMin, pivots };
+      snapshots[sym] = {
+        price: feed.price,
+        prevClose: feed.prevClose,
+        lastTickAgeMin: gate.lastTickAgeMin,
+        dataSource: gate.dataSource || feed.dataSource || 'UNKNOWN_SOURCE',
+        isBrokerLive: Boolean(feed.isBrokerLive),
+        motilalFallbackReason: feed.motilalFallbackReason || null,
+        pivots
+      };
     } catch (err) {
-      snapshots[sym] = { price: null, lastTickAgeMin: null, pivots: null, error: err.message };
+      snapshots[sym] = { price: null, lastTickAgeMin: null, dataSource: 'FEED_ERROR', isBrokerLive: false, pivots: null, error: err.message };
     }
   }
 
@@ -67,13 +76,20 @@ async function runInfoOnlyBriefing({
   }
 
   const fmtIdx = (label, snap) => {
-    if (!snap || !snap.pivots) return `• ${label}: ₹${snap?.price ?? 'N/A'} (age ${snap?.lastTickAgeMin ?? 'N/A'}m) | Pivots unavailable`;
+    const tag = snap && snap.dataSource ? ` [${shortSourceTag(snap.dataSource)}]` : '';
+    if (!snap || !snap.pivots) return `• ${label}: ₹${snap?.price ?? 'N/A'}${tag} (age ${snap?.lastTickAgeMin ?? 'N/A'}m) | Pivots unavailable`;
     const pv = snap.pivots;
-    return `• ${label}: ₹${snap.price} (age ${snap.lastTickAgeMin}m) | R1 ${pv.r1}, R2 ${pv.r2}, R3 ${pv.r3} | S1 ${pv.s1}, S2 ${pv.s2}, S3 ${pv.s3}`;
+    return `• ${label}: ₹${snap.price}${tag} (age ${snap.lastTickAgeMin}m) | R1 ${pv.r1}, R2 ${pv.r2}, R3 ${pv.r3} | S1 ${pv.s1}, S2 ${pv.s2}, S3 ${pv.s3}`;
   };
+
+  const sources = Array.from(new Set(Object.values(snapshots).map((s) => s.dataSource).filter(Boolean)));
+  const sourceLine = sources.length
+    ? sources.map((s) => formatDataSourceLabel(s)).join(' / ')
+    : 'UNKNOWN_SOURCE';
 
   const text = [
     `🦅 GARUDA QUANT — INFO ONLY BRIEFING (${clk.istDate} ${clk.istTime})`,
+    `• Data Source: ${sourceLine}`,
     `• Market Regime: ${regime}`,
     fmtIdx('NIFTY 50', snapshots['^NSEI']),
     fmtIdx('BANKNIFTY', snapshots['^NSEBANK']),
@@ -100,12 +116,16 @@ async function runInfoOnlyBriefing({
   };
 }
 
-function formatSimpleHindiAlert(alert, { pivots = null, maxLossPerTradeINR = DEFAULT_CONFIG.maxLossPerTradeINR, guardState, hitRate }) {
+function formatSimpleHindiAlert(alert, { pivots = null, maxLossPerTradeINR = DEFAULT_CONFIG.maxLossPerTradeINR, guardState, hitRate, dataSource = null, barsSource = null }) {
   const rsLine = pivots
     ? `• R/S Levels: Support S1 ₹${pivots.s1} | Pivot ₹${pivots.p} | Resistance R1 ₹${pivots.r1}`
     : `• Invalidation Level: ₹${alert.invalidation}`;
+  const sourceDetail = dataSource
+    ? (barsSource && barsSource !== dataSource ? `${formatDataSourceLabel(dataSource)} (bars: ${barsSource})` : formatDataSourceLabel(dataSource))
+    : null;
   const lines = [
     `🦅 ${alert.label} | ${alert.symbol} (${alert.setupType})`,
+    ...(sourceDetail ? [`• Data Source: ${sourceDetail}`] : []),
     `• Disha (Bias): ${alert.bias === 'LONG' ? 'UPAR (BUY)' : 'NEECHE (SELL)'}`,
     `• Entry Zone: ₹${alert.entryZone}`,
     rsLine,
@@ -158,7 +178,7 @@ async function runCopilotCycle({
   nowMs = Date.now(),
   dataDir = null,
   logPath = null,
-  fetcher = defaultYahooFetcher,
+  fetcher = getDefaultMarketFetcher(),
   telegramSender = defaultTelegramOwnerSender,
   ownerChatId = process.env.TELEGRAM_FOUNDER_CHAT_ID,
   virtualCapitalINR = DEFAULT_CONFIG.virtualCapitalINR,
@@ -268,7 +288,15 @@ async function runCopilotCycle({
         continue;
       }
       const pivots = computePivotLevels(bars, clk.istDate);
-      const text = formatSimpleHindiAlert(setup, { pivots, maxLossPerTradeINR, guardState: currentGuard, hitRate });
+      const fc = feedChecks.find((c) => c.symbol === symbol) || {};
+      const text = formatSimpleHindiAlert(setup, {
+        pivots,
+        maxLossPerTradeINR,
+        guardState: currentGuard,
+        hitRate,
+        dataSource: fc.dataSource || null,
+        barsSource: fc.barsSource || null
+      });
 
       let dispatch = { dryRun: true };
       if (!dryRun) {
@@ -306,7 +334,7 @@ async function generateDailyScoreboard({
   logPath = null,
   dataDir = null,
   nowMs = Date.now(),
-  fetcher = defaultYahooFetcher
+  fetcher = getDefaultMarketFetcher()
 } = {}) {
   const resolvedLogPath = logPath || getDefaultLogPath(dataDir);
   const clk = getIstClock(nowMs);
@@ -317,14 +345,16 @@ async function generateDailyScoreboard({
   const hitRate = computeHitRateStats(allAlerts);
 
   let sameDayNiftyMove = null;
+  let niftySource = null;
   try {
     const nifty = await fetcher('^NSEI', '5m', '1d');
+    niftySource = nifty && nifty.dataSource ? nifty.dataSource : null;
     const prev = Number(nifty.prevClose || 0);
     const curr = Number(nifty.price || 0);
     if (prev > 0 && curr > 0) {
       const pts = Number((curr - prev).toFixed(2));
       const pct = Number(((pts / prev) * 100).toFixed(2));
-      sameDayNiftyMove = { price: curr, prevClose: prev, points: pts, pct };
+      sameDayNiftyMove = { price: curr, prevClose: prev, points: pts, pct, dataSource: niftySource || 'UNKNOWN_SOURCE' };
     }
   } catch (_) {}
 
@@ -332,7 +362,7 @@ async function generateDailyScoreboard({
     `📋 GARUDA PAPER SCOREBOARD (${clk.istDate})`,
     `• Alerts Sent: ${todayAlerts.length} | Closed: ${closedToday.length}`,
     `• Paper P&L (after MIS costs): ₹${paperPnlAfterMisINR}`,
-    `• NIFTY Same-Day Move: ${sameDayNiftyMove ? `${sameDayNiftyMove.points >= 0 ? '+' : ''}${sameDayNiftyMove.points} pts (${sameDayNiftyMove.pct}%)` : 'unavailable'}`,
+    `• NIFTY Same-Day Move: ${sameDayNiftyMove ? `${sameDayNiftyMove.points >= 0 ? '+' : ''}${sameDayNiftyMove.points} pts (${sameDayNiftyMove.pct}%) [${shortSourceTag(sameDayNiftyMove.dataSource)}]` : 'unavailable'}`,
     `• Hit-Rate: ${hitRate.message}`
   ].join('\n');
 
@@ -351,7 +381,7 @@ async function answerChatMemory(query, {
   logPath = null,
   dataDir = null,
   nowMs = Date.now(),
-  fetcher = defaultYahooFetcher,
+  fetcher = getDefaultMarketFetcher(),
   limit = 5
 } = {}) {
   const resolvedLogPath = logPath || getDefaultLogPath(dataDir);
@@ -366,7 +396,13 @@ async function answerChatMemory(query, {
   for (const sym of uniqueSyms) {
     try {
       const { feed, gate } = await fetchGatedMarketData(sym, { mode: 'INFO', interval: '5m', range: '1d', nowMs, fetcher });
-      liveQuotes[sym] = { price: feed.price, lastTickAgeMin: gate.lastTickAgeMin, allowed: gate.allowed };
+      liveQuotes[sym] = {
+        price: feed.price,
+        lastTickAgeMin: gate.lastTickAgeMin,
+        allowed: gate.allowed,
+        dataSource: gate.dataSource || feed.dataSource || 'UNKNOWN_SOURCE',
+        isBrokerLive: Boolean(feed.isBrokerLive)
+      };
     } catch (err) {
       liveQuotes[sym] = { price: null, error: err.message };
     }
@@ -375,7 +411,9 @@ async function answerChatMemory(query, {
   const hitRate = computeHitRateStats(alerts);
   const lines = targetAlerts.map((a) => {
     const lq = liveQuotes[a.symbol];
-    const liveStr = lq && lq.price !== null ? `Live ₹${lq.price} (age ${lq.lastTickAgeMin}m)` : 'Live quote unavailable';
+    const liveStr = lq && lq.price !== null
+      ? `Live ₹${lq.price} [${shortSourceTag(lq.dataSource)}] (age ${lq.lastTickAgeMin}m)`
+      : 'Live quote unavailable';
     if (a.status === 'CLOSED') {
       return `• [${a.id}] ${a.symbol} (${a.istTime}, ${a.bias} @ ₹${a.entryPrice}) -> Outcome: ${a.outcome} @ ₹${a.exitPrice} | Net P&L: ₹${a.netPnl} (MIS cost ₹${a.misCost}) | ${liveStr}`;
     }

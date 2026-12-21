@@ -10,7 +10,7 @@ require('dotenv').config();
 const fs = require('fs');
 const path = require('path');
 const { getDataDir, getDefaultLogPath, getIstClock, isNseTradingDay } = require('../../src/services/alphaQuant/copilot/gqCopilotConfig');
-const { fetchGatedMarketData, defaultYahooFetcher } = require('../../src/services/alphaQuant/copilot/feedGate');
+const { fetchGatedMarketData, getDefaultMarketFetcher } = require('../../src/services/alphaQuant/copilot/feedGate');
 const { runInfoOnlyBriefing, generateDailyScoreboard } = require('../../src/services/alphaQuant/copilot/copilotService');
 const { getMergedAlerts } = require('../../src/services/alphaQuant/copilot/alertLedger');
 const { backupDataDir } = require('../../src/services/alphaQuant/copilot/dataDirManager');
@@ -43,7 +43,7 @@ function isPidAlive(pid) {
 class QuantCloudWorker {
   constructor({
     dataDir = getDataDir(),
-    fetcher = defaultYahooFetcher,
+    fetcher = getDefaultMarketFetcher(),
     sendTelegram = defaultSendOwnerTelegram,
     holidays = undefined,
     dryRunCopilot = false,
@@ -184,7 +184,15 @@ class QuantCloudWorker {
           nowMs,
           fetcher: this.fetcher
         });
-        results.push({ symbol: sym, price: feed.price, lastTickAgeMin: gate.lastTickAgeMin, allowed: gate.allowed });
+        results.push({
+          symbol: sym,
+          price: feed.price,
+          lastTickAgeMin: gate.lastTickAgeMin,
+          allowed: gate.allowed,
+          dataSource: gate.dataSource || feed.dataSource || 'UNKNOWN_SOURCE',
+          isBrokerLive: Boolean(feed.isBrokerLive),
+          motilalFallbackReason: feed.motilalFallbackReason || null
+        });
       } catch (err) {
         const msg = String(err && err.message ? err.message : err);
         results.push({ symbol: sym, price: null, allowed: false, error: msg });

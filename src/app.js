@@ -192,6 +192,8 @@ app.get("/kist", (req, res) => res.redirect("/apps/kist/"));
 app.use("/api/fintech", require("./routes/fintechOrchestrationRoutes"));
 // GARUDA Commercial Trading Platform (CTP-01: Bot Studio, Signal Intelligence, Auto Execute)
 app.use("/api/trading", require("./routes/commercialTradingRoutes"));
+// GARUDA Broker Callbacks & Status (Motilal Oswal moAPI)
+app.use("/api/broker", safeRoute("./routes/brokerRoutes", "/api/broker"));
 // GARUDA Merchant Operations Terminal API (Legal Eligibility, BSA Sec 63 Evidence & Growth Attribution)
 app.use("/api/merchant", require("./routes/merchantOpsRoutes"));
 // GARUDA Dynamic MQR + Anti-Freeze Transaction Management System
@@ -241,6 +243,20 @@ app.use("/api/boilerplate", require("./routes/boilerplateRoutes"));
 app.use("/api/marketplace", require("./routes/marketplaceRoutes"));
 // GARUDA Scout & Public Payment Link API (/api/scout/payment/:ref)
 app.use("/api/scout", safeRoute("./routes/scoutRoutes", "/api/scout"));
+// GARUDA OS Direct Meta Cloud API WhatsApp Campaign & Live Delivery Report Dashboard
+app.use("/api/whatsapp-campaigns", safeRoute("./routes/whatsappCampaignRoutes", "/api/whatsapp-campaigns"));
+app.get(["/wa-campaigns", "/wa-campaigns.html"], (_req, res, next) => {
+  const waDashFile = path.join(__dirname, "..", "frontend", "public", "wa-campaigns.html");
+  if (fs.existsSync(waDashFile)) return res.sendFile(waDashFile);
+  return next();
+});
+// GARUDA OS Zero-Inventory Digital Product Pack & Zero-Ad Trend Hunter Studio
+app.use("/api/digital-studio", safeRoute("./routes/digitalProductRoutes", "/api/digital-studio"));
+app.get(["/digital-studio", "/digital-studio.html"], (_req, res, next) => {
+  const studioFile = path.join(__dirname, "..", "frontend", "public", "digital-studio.html");
+  if (fs.existsSync(studioFile)) return res.sendFile(studioFile);
+  return next();
+});
 // GARUDA Autonomous — single pane status + trigger (no daily manual)
   app.use("/api/autonomous", require("./routes/autonomousRoutes"));
   // GARUDA AEGIS — Autonomous External AI Agent Evaluation System

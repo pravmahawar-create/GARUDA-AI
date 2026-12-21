@@ -13,6 +13,8 @@
  */
 
 const https = require('https');
+const { MotilalOswalBrokerAdapter } = require('./execution/brokerAdapter');
+const { fetchMotilalQuote, isMotilalStrictMode, hasMotilalConfig } = require('./motilalMarketData');
 
 // ── Provider Metadata & Audit Registry ──
 const DATA_PROVIDER_REGISTRY = {
@@ -91,9 +93,12 @@ const DATA_PROVIDER_REGISTRY = {
 };
 
 class RealMarketDataConnectors {
-  constructor() {
+  constructor(options = {}) {
     this.nseCookie = null;
     this.nseCookieExpiry = 0;
+    this.motilalAdapter = options.motilalAdapter !== undefined
+      ? options.motilalAdapter
+      : (hasMotilalConfig() ? new MotilalOswalBrokerAdapter() : null);
   }
 
   // ── 1. Binance Crypto Connector (100% Real-time Public REST) ──
@@ -245,8 +250,47 @@ class RealMarketDataConnectors {
     }
   }
 
-  // ── 4. NSE Equities Connector (Quotes with Live vs Delayed Attribution) ──
+  // ── 4. NSE Equities Connector (Motilal moAPI First, Honest Yahoo Fallback) ──
   async fetchNseQuote(symbol = 'RELIANCE.NS') {
+    const now = new Date();
+    const utcMinutes = now.getUTCHours() * 60 + now.getUTCMinutes();
+    const istMinutes = (utcMinutes + 330) % 1440;
+    const day = now.getUTCDay();
+    const isWeekday = day >= 1 && day <= 5;
+    const isMarketOpen = isWeekday && istMinutes >= 555 && istMinutes <= 930; // 09:15 - 15:30 IST
+
+    // Attempt 1: Motilal Oswal moAPI (broker live quote)
+    const activeAdapter = this.motilalAdapter || (hasMotilalConfig() ? new MotilalOswalBrokerAdapter() : null);
+    const motilal = await fetchMotilalQuote(symbol, { adapter: activeAdapter });
+    if (motilal.ok) {
+      return {
+        symbol,
+        price: motilal.price,
+        changePercent: null,
+        previousClose: null,
+        isLive: isMarketOpen,
+        isBrokerLive: true,
+        dataFreshness: isMarketOpen ? 'REALTIME_TICK' : 'MARKET_CLOSED_EOD',
+        dataSource: 'MOTILAL_MOAPI',
+        provider: 'Motilal Oswal moAPI',
+        timestamp: new Date(motilal.timestampMs).toISOString()
+      };
+    }
+
+    if (isMotilalStrictMode()) {
+      return {
+        symbol,
+        price: null,
+        isLive: false,
+        isBrokerLive: false,
+        dataFreshness: 'UNAVAILABLE',
+        dataSource: 'MOTILAL_UNAVAILABLE',
+        provider: 'Motilal Oswal moAPI',
+        error: motilal.error || motilal.dataSource
+      };
+    }
+
+    // Attempt 2: Yahoo Finance fallback (explicitly labeled — NEVER pretend it is Motilal/NSE Direct)
     const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=5m&range=1d`;
     try {
       const res = await fetch(url, {
@@ -262,23 +306,17 @@ class RealMarketDataConnectors {
       const prevClose = meta?.chartPreviousClose || meta?.previousClose || currentPrice;
       const changePct = prevClose ? Number((((currentPrice - prevClose) / prevClose) * 100).toFixed(2)) : 0;
 
-      // Determine market hours
-      const now = new Date();
-      const utcMinutes = now.getUTCHours() * 60 + now.getUTCMinutes();
-      const istMinutes = (utcMinutes + 330) % 1440;
-      const day = now.getUTCDay();
-      const isWeekday = day >= 1 && day <= 5;
-      const isMarketOpen = isWeekday && istMinutes >= 555 && istMinutes <= 930; // 09:15 - 15:30 IST
-
       return {
         symbol,
         price: Number(Number(currentPrice).toFixed(2)),
         changePercent: changePct,
         previousClose: prevClose,
         isLive: isMarketOpen,
+        isBrokerLive: false,
         dataFreshness: isMarketOpen ? 'REALTIME_TICK' : 'MARKET_CLOSED_EOD',
-        dataSource: 'NSE_EQUITIES_FEED',
-        provider: 'NSE Realtime Market Data',
+        dataSource: 'YAHOO_FINANCE_FALLBACK',
+        provider: 'Yahoo Finance (Fallback — Not Motilal)',
+        motilalFallbackReason: motilal.error || motilal.dataSource,
         timestamp: new Date().toISOString()
       };
     } catch (err) {
@@ -286,8 +324,10 @@ class RealMarketDataConnectors {
         symbol,
         price: null,
         isLive: false,
+        isBrokerLive: false,
         dataFreshness: 'UNAVAILABLE',
         dataSource: 'NSE_DISCONNECTED',
+        motilalFallbackReason: motilal.error || motilal.dataSource,
         error: err.message
       };
     }

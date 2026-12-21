@@ -55,6 +55,45 @@ function detectCommand(message) {
   const rawText = String(message || "").trim();
   const text = rawText.toLowerCase();
 
+  if (/(^|\s)\/quant(?:\s|$)/i.test(rawText)) {
+    return { command: "quant_summary", params: {} };
+  }
+  if (/(^|\s)\/nifty(?:\s|$)/i.test(rawText)) {
+    return { command: "quant_nifty", params: {} };
+  }
+  if (/(^|\s)\/stocks(?:\s|$)/i.test(rawText)) {
+    return { command: "quant_stocks", params: {} };
+  }
+  if (/(^|\s)\/bullish(?:\s|$)/i.test(rawText)) {
+    return { command: "quant_bullish", params: {} };
+  }
+  if (/(^|\s)\/bearish(?:\s|$)/i.test(rawText)) {
+    return { command: "quant_bearish", params: {} };
+  }
+  if (/(^|\s)\/leaders(?:\s|$)/i.test(rawText)) {
+    return { command: "quant_leaders", params: {} };
+  }
+  if (/(^|\s)\/laggards(?:\s|$)/i.test(rawText)) {
+    return { command: "quant_laggards", params: {} };
+  }
+  if (/(^|\s)\/pulse(?:\s|$)/i.test(rawText)) {
+    return { command: "quant_pulse", params: {} };
+  }
+  if (/(^|\s)\/crypto(?:\s|$)/i.test(rawText)) {
+    return { command: "quant_crypto", params: {} };
+  }
+  if (/(^|\s)\/forex(?:\s|$)/i.test(rawText)) {
+    return { command: "quant_forex", params: {} };
+  }
+  if (/(^|\s)\/(?:pcr|options)(?:\s+([a-zA-Z0-9_-]+))?$/i.test(rawText)) {
+    const pcrMatch = rawText.match(/(?:^|\s)\/(?:pcr|options)(?:\s+([a-zA-Z0-9_-]+))?$/i);
+    return { command: "quant_pcr", params: { symbol: (pcrMatch && pcrMatch[1] ? pcrMatch[1].toUpperCase() : "NIFTY") } };
+  }
+  if (/(^|\s)\/killswitch(?:\s+(.*))?$/i.test(rawText)) {
+    const ksMatch = rawText.match(/(?:^|\s)\/killswitch(?:\s+(.*))?$/i);
+    return { command: "quant_killswitch", params: { raw: (ksMatch && ksMatch[1] ? ksMatch[1] : "").trim() } };
+  }
+
   if (/(^|\s)\/trade(?:\s+(.+))?$/i.test(rawText)) {
     const tradeMatch = rawText.match(/(?:^|\s)\/trade(?:\s+(.+))?$/i);
     return { command: "trade", params: { query: (tradeMatch && tradeMatch[1] ? tradeMatch[1] : "").trim() } };
@@ -64,7 +103,7 @@ function detectCommand(message) {
     return { command: "copilot_memory", params: { query: rawText } };
   }
 
-  if (/(^|\s)\/(plan|aaj|market|pulse|trading)\b|aaj (kya karna|market plan)|market (kya karna|plan batao)/i.test(text)) {
+  if (/(^|\s)\/(plan|aaj|market|trading)\b|aaj (kya karna|market plan)|market (kya karna|plan batao)/i.test(text)) {
     return { command: "market_plan", params: {} };
   }
 
@@ -221,6 +260,10 @@ function detectCommand(message) {
     return { command: "insurance_pitch", params: { query: text } };
   }
 
+  if (/^\/[a-zA-Z0-9_]+/.test(rawText)) {
+    return { command: "unknown", params: { raw: rawText } };
+  }
+
   return null;
 }
 
@@ -266,7 +309,21 @@ function handleHelp() {
     "• /pipeline — Live pipeline status (insurance, tutoring, outreach)",
     "• /status — Live system health, database & background workers",
     "• tutoring leads usa / dubai — Start background tutoring lead scout",
-    "• income goal <amount> — Set and lock active revenue goal mission"
+    "• income goal <amount> — Set and lock active revenue goal mission",
+    "",
+    "📊 ALPHA QUANT & TRADING INTELLIGENCE",
+    "• /quant — Master Alpha-Quant cockpit & 24/7 swarm telemetry",
+    "• /nifty — Live Nifty 50 Spot, SuperTrend (7,3) & ATM Options Sniper",
+    "• /stocks — Broad Market Multi-Cap Scanner (NSE/BSE)",
+    "• /bullish — Top Bullish Breakouts with SuperTrend confirmation",
+    "• /bearish — Top Bearish Breakdowns",
+    "• /leaders — Sector performance leaders",
+    "• /laggards — Sector performance laggards",
+    "• /pulse — Trigger Alpha-Quant Cloud Market Pulse dispatch",
+    "• /crypto — High-Growth Crypto Gems & Sub-Rupee Moonshots",
+    "• /forex — Global Forex, Gold & Crude Oil Radar",
+    "• /pcr — Live NSE Option Chain & OI Walls",
+    "• /killswitch — Sovereign emergency pause/resume control"
   ];
   return { success: true, command: "help", message: lines.join("\n") };
 }
@@ -1033,6 +1090,12 @@ async function handleStatus() {
     lines.push(`- SMTP outreach: ${smtp.ready ? "configured" : "NOT configured"}`);
   } catch (err) { console.warn("[garudaCommandRouter] suppressed error:", String(err.message).slice(0,80)); }
 
+  try {
+    const { defaultCloudScheduler } = require("./alphaQuant/quantCloudScheduler");
+    const sched = defaultCloudScheduler.getStatus();
+    lines.push(`- Alpha-Quant Cloud Pulse Scheduler: ${sched.isRunning ? "ACTIVE" : "STANDBY"} | lastPulse=${sched.lastPulseDateKey || "none"}`);
+  } catch (err) { console.warn("[garudaCommandRouter] suppressed error:", String(err.message).slice(0,80)); }
+
   return { success: true, command: "status", message: lines.join("\n") };
 }
 
@@ -1209,6 +1272,61 @@ async function dispatchCommand(message, context = {}) {
         humanConfirmRequired: res.humanConfirmRequired,
         confirmToken: res.confirmToken || null,
         logHash: res.logHash
+      };
+    }
+    case "quant_summary": {
+      const qh = require("./alphaQuant/quantTelegramHandlers");
+      return qh.handleQuantSummary();
+    }
+    case "quant_nifty": {
+      const qh = require("./alphaQuant/quantTelegramHandlers");
+      return qh.handleNiftyQuant();
+    }
+    case "quant_stocks": {
+      const qh = require("./alphaQuant/quantTelegramHandlers");
+      return qh.handleStocksScanner();
+    }
+    case "quant_bullish": {
+      const qh = require("./alphaQuant/quantTelegramHandlers");
+      return qh.handleBullishStocks();
+    }
+    case "quant_bearish": {
+      const qh = require("./alphaQuant/quantTelegramHandlers");
+      return qh.handleBearishStocks();
+    }
+    case "quant_leaders": {
+      const qh = require("./alphaQuant/quantTelegramHandlers");
+      return qh.handleSectorLeaders();
+    }
+    case "quant_laggards": {
+      const qh = require("./alphaQuant/quantTelegramHandlers");
+      return qh.handleSectorLaggards();
+    }
+    case "quant_pulse": {
+      const qh = require("./alphaQuant/quantTelegramHandlers");
+      return qh.handlePulseDispatch();
+    }
+    case "quant_crypto": {
+      const qh = require("./alphaQuant/quantTelegramHandlers");
+      return qh.handleCryptoRadar();
+    }
+    case "quant_forex": {
+      const qh = require("./alphaQuant/quantTelegramHandlers");
+      return qh.handleForexRadar();
+    }
+    case "quant_pcr": {
+      const qh = require("./alphaQuant/quantTelegramHandlers");
+      return qh.handleOptionChain(params);
+    }
+    case "quant_killswitch": {
+      const qh = require("./alphaQuant/quantTelegramHandlers");
+      return qh.handleKillSwitch(params, mergedContext);
+    }
+    case "unknown": {
+      return {
+        success: false,
+        command: "unknown",
+        message: `⚠️ Command pehchana nahi gaya: \`${params.raw || ""}\`.\n\nSahi commands ki list dekhne ke liye \`/help\` bhejein.`
       };
     }
     default:

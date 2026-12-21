@@ -9,6 +9,7 @@
 const { defaultMarketDataEngine } = require("../shared/marketDataEngine");
 const { defaultMarketDataHub } = require("../connectors/marketDataHub");
 const { defaultMarketRegimeClassifier } = require("../shared/marketRegimeClassifier");
+const { DeltaExchangeBrokerAdapter } = require("../../services/alphaQuant/execution/brokerAdapter");
 
 class CryptoAgent {
   constructor(options = {}) {
@@ -17,21 +18,94 @@ class CryptoAgent {
     this.marketDataEngine = options.marketDataEngine || defaultMarketDataEngine;
     this.marketDataHub = options.marketDataHub || defaultMarketDataHub;
     this.marketRegimeClassifier = options.marketRegimeClassifier || defaultMarketRegimeClassifier;
+    this.deltaBroker = options.deltaBroker || new DeltaExchangeBrokerAdapter(options.deltaOptions);
     this.supportedSymbols = ["BINANCE:BTCUSDT", "BINANCE:ETHUSDT", "BINANCE:SOLUSDT"];
+  }
+
+  toDeltaSymbol(symbol = "BINANCE:BTCUSDT") {
+    const clean = String(symbol || "").trim().toUpperCase().replace(/^BINANCE:/, "");
+    if (clean.endsWith("USDT")) {
+      return clean.replace(/USDT$/, "USD");
+    }
+    return clean;
+  }
+
+  async verifyLiveDeltaQuote(symbol = "BINANCE:BTCUSDT") {
+    const deltaSymbol = this.toDeltaSymbol(symbol);
+    try {
+      const quote = await this.deltaBroker.getQuote(deltaSymbol);
+      return {
+        connected: true,
+        broker: "DELTA_EXCHANGE",
+        symbol: quote.symbol || deltaSymbol,
+        ltp: quote.ltp,
+        markPrice: quote.markPrice,
+        spotPrice: quote.spotPrice,
+        quote
+      };
+    } catch (err) {
+      return {
+        connected: false,
+        broker: "DELTA_EXCHANGE",
+        symbol: deltaSymbol,
+        error: err.message
+      };
+    }
   }
 
   async loadMarketBars(symbol = "BINANCE:BTCUSDT", timeframe = "15M", options = {}) {
     return this.marketDataHub.fetchBars(symbol, timeframe, options);
   }
 
-  analyzeMarket({ symbol = "BINANCE:BTCUSDT", bars15m = null, instrumentType = "DERIVATIVES" }) {
+  async analyzeMarketWithLiveQuote({ symbol = "BINANCE:BTCUSDT", bars15m = null, instrumentType = "SPOT" } = {}) {
+    let resolvedBars = bars15m;
+    let liveQuote = null;
+    let marketDataError = null;
+    if (!resolvedBars) {
+      try {
+        const hubRes = await this.loadMarketBars(symbol, "15M", { count: 60, limit: 60 });
+        if (hubRes && Array.isArray(hubRes.bars) && hubRes.bars.length > 0) {
+          resolvedBars = hubRes.bars;
+        } else if (hubRes && (hubRes.error || hubRes.reason)) {
+          marketDataError = hubRes.error || hubRes.reason;
+        }
+      } catch (err) {
+        marketDataError = err && err.message ? err.message : "MARKET_DATA_FETCH_FAILED";
+      }
+    }
+    liveQuote = await this.verifyLiveDeltaQuote(symbol);
+    const analysis = this.analyzeMarket({ symbol, bars15m: resolvedBars, instrumentType });
+    if (marketDataError && !analysis.error) {
+      return {
+        ...analysis,
+        error: marketDataError,
+        liveQuote
+      };
+    }
+    return {
+      ...analysis,
+      liveQuote
+    };
+  }
+
+  analyzeMarket({ symbol = "BINANCE:BTCUSDT", bars15m = null, instrumentType = "SPOT" } = {}) {
     if (!this.supportedSymbols.includes(symbol)) {
       return { agentId: this.agentId, symbol, opportunity: null, reason: "UNSUPPORTED_CRYPTO_ASSET" };
     }
 
-    const bars = bars15m || this.marketDataEngine.generateSyntheticBars({ symbol, startPrice: 88000, count: 60, intervalMinutes: 15 });
+    if (!Array.isArray(bars15m) || bars15m.length === 0) {
+      return {
+        agentId: this.agentId,
+        symbol,
+        opportunity: null,
+        status: "UNAVAILABLE",
+        reason: "MARKET_DATA_UNAVAILABLE"
+      };
+    }
+
+    const bars = bars15m;
     if (bars.length < 30) {
-      return { agentId: this.agentId, symbol, opportunity: null, reason: "INSUFFICIENT_BARS" };
+      return { agentId: this.agentId, symbol, opportunity: null, status: "UNAVAILABLE", reason: "INSUFFICIENT_BARS" };
     }
 
     const prices = bars.map((b) => b.close);

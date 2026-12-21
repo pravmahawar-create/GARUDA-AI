@@ -132,9 +132,24 @@ function isNseTradingDay(dateInput = new Date(), holidaysSet = NSE_HOLIDAYS_2026
   return { tradingDay: true, reason: 'MARKET_DAY', istDate: clk.istDate };
 }
 
+const INTRADAY_AGENT_EXECUTION_CONFIG = Object.freeze({
+  missionId: 'GQ-INTRADAY-002',
+  intradayAgentsEnabled: String(process.env.GQ_INTRADAY_AGENTS_ENABLED || 'true').toLowerCase() !== 'false',
+  supportedTimeframes: ['3m', '5m'],
+  maxTradesPerDay: 3,
+  minConfidenceThreshold: 75,
+  preregistrationDoc: 'docs/preregistration-GQ-INTRADAY-002.md'
+});
+
+function isIntradayAgentActive() {
+  return INTRADAY_AGENT_EXECUTION_CONFIG.intradayAgentsEnabled;
+}
+
 module.exports = {
   DEFAULT_CONFIG,
   INTRADAY_SETUP_STATUS,
+  INTRADAY_AGENT_EXECUTION_CONFIG,
+  isIntradayAgentActive,
   canEnableIntradaySetup,
   NSE_HOLIDAYS_2026,
   FORBIDDEN_PROMISE_PATTERNS,

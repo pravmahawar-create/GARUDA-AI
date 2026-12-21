@@ -20,11 +20,11 @@ if (require.main === module) {
   runOnce()
     .then(out => {
       console.log(JSON.stringify(out, null, 2));
-      process.exit(0);
+      process.exitCode = 0;
     })
     .catch(err => {
       console.error('run-paper-scan-once failed:', err);
-      process.exit(1);
+      process.exitCode = 1;
     });
 }
 

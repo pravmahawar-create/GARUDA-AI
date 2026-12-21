@@ -12,7 +12,7 @@ const crypto = require('crypto');
 const { appendHashChainedEntry } = require('../math/hashChainedLog');
 const { checkLiveTradingLock } = require('./liveTradingGate');
 const { HardRiskGuard } = require('./hardRiskCaps');
-const { DryRunBroker } = require('./brokerAdapter');
+const { DryRunBroker, MotilalOswalBrokerAdapter, DeltaExchangeBrokerAdapter } = require('./brokerAdapter');
 
 const DEFAULT_ORDER_AUDIT_LOG = path.join(__dirname, '..', '..', '..', '..', 'data', 'aq003v2', 'order-audit-log.jsonl');
 
@@ -21,12 +21,57 @@ function parseAllowedTelegramIds(rawIds = process.env.ALLOWED_TELEGRAM_USER_IDS)
   return new Set(rawIds.split(',').map(s => s.trim()).filter(Boolean));
 }
 
+function isCryptoSymbol(symbol) {
+  const s = String(symbol || '').trim().toUpperCase().replace(/^BINANCE:/, '');
+  if (!s || s.includes('USDINR') || s.includes('EURINR') || s.includes('GBPINR') || s.includes('JPYINR')) {
+    return false;
+  }
+  return /^(BTC|ETH|SOL|XRP|DOGE|BNB|AVAX|ADA|DOT|MATIC|LINK|LTC)(USD|USDT)?$/.test(s) || s.endsWith('USDT');
+}
+
+function selectDefaultBroker(options = {}) {
+  if (options.broker) return options.broker;
+  if (options.brokerMode === 'DRY_RUN' || options.brokerType === 'dry_run') return new DryRunBroker(options.dryRunOptions);
+  if (options.brokerType === 'delta' || options.brokerMode === 'DELTA_EXCHANGE') {
+    return new DeltaExchangeBrokerAdapter(options.deltaOptions);
+  }
+  const hasDelta = Boolean(process.env.DELTA_API_KEY && process.env.DELTA_API_SECRET);
+  if (options.symbol && isCryptoSymbol(options.symbol) && (hasDelta || options.preferDelta)) {
+    return new DeltaExchangeBrokerAdapter(options.deltaOptions);
+  }
+  const hasMotilal = Boolean(process.env.MOTILAL_API_KEY && process.env.MOTILAL_CLIENT_CODE);
+  if (options.brokerMode === 'MOTILAL_MOAPI' || options.brokerType === 'motilal' || hasMotilal) {
+    return new MotilalOswalBrokerAdapter(options.motilalOptions);
+  }
+  return new DryRunBroker(options.dryRunOptions);
+}
+
+function extractAvailableBalance(funds) {
+  if (funds && Number.isFinite(Number(funds.availableBalance))) {
+    return Number(funds.availableBalance);
+  }
+  if (funds && Array.isArray(funds.data)) {
+    const fnoRow = funds.data.find(r => Number(r.srno) === 103 || /for fno/i.test(String(r.particulars || '')));
+    const cashRow = funds.data.find(r => Number(r.srno) === 102 || /for cash/i.test(String(r.particulars || '')));
+    const fnoAvail = fnoRow ? Number(fnoRow.amount || 0) : 0;
+    const cashAvail = cashRow ? Number(cashRow.amount || 0) : 0;
+    return fnoAvail > 0 ? fnoAvail : cashAvail;
+  }
+  return NaN;
+}
+
 class SafeExecutionEngine {
   constructor(options = {}) {
-    this.broker = options.broker || new DryRunBroker();
+    this.broker = selectDefaultBroker(options);
     this.riskGuard = options.riskGuard || new HardRiskGuard();
     this.auditLogPath = options.auditLogPath || DEFAULT_ORDER_AUDIT_LOG;
-    this.isLiveMode = options.isLiveMode === true;
+    this.isLiveMode = options.isLiveMode === true || (
+      this.broker instanceof MotilalOswalBrokerAdapter &&
+      String(process.env.MOTILAL_LIVE_ENABLED || 'false').toLowerCase() === 'true'
+    ) || (
+      this.broker instanceof DeltaExchangeBrokerAdapter &&
+      String(process.env.DELTA_LIVE_ENABLED || 'false').toLowerCase() === 'true'
+    );
     this.liveGateOptions = options.liveGateOptions || {};
     this.allowedTelegramUserIds = options.allowedTelegramUserIds
       ? new Set(options.allowedTelegramUserIds.map(String))
@@ -56,8 +101,11 @@ class SafeExecutionEngine {
 
     let availableBalance = null;
     try {
+      if (typeof this.broker.ensureAuthenticated === 'function') {
+        await this.broker.ensureAuthenticated();
+      }
       const funds = await this.broker.getFunds();
-      availableBalance = Number(funds?.availableBalance);
+      availableBalance = extractAvailableBalance(funds);
     } catch (err) {
       this._audit('ORDER_BLOCKED_FUNDS_FETCH_FAIL', { signalId: signal.signalId, error: err.message });
       return { created: false, reason: 'FUNDS_FETCH_FAILED' };
@@ -248,7 +296,18 @@ class SafeExecutionEngine {
   }
 
   async reconcileBrokerState() {
-    const brokerPositions = await this.broker.getPositions();
+    if (typeof this.broker.ensureAuthenticated === 'function') {
+      await this.broker.ensureAuthenticated();
+    }
+    const rawPositions = await this.broker.getPositions();
+    const brokerPositions = Array.isArray(rawPositions)
+      ? rawPositions
+      : Array.isArray(rawPositions?.data)
+        ? rawPositions.data.map(p => ({
+            symbol: p.symbol || p.product_symbol || p.tradingSymbol || p.scripname || String(p.symboltoken || ''),
+            qty: Number(p.netquantity ?? p.size ?? ((p.buyquantity || 0) - (p.sellquantity || 0)) ?? p.qty ?? 0)
+          }))
+        : [];
     const brokerMap = new Map(brokerPositions.map(p => [p.symbol, p.qty]));
     const mismatches = [];
 
@@ -286,4 +345,4 @@ class SafeExecutionEngine {
   }
 }
 
-module.exports = { SafeExecutionEngine, DEFAULT_ORDER_AUDIT_LOG, parseAllowedTelegramIds };
+module.exports = { SafeExecutionEngine, DEFAULT_ORDER_AUDIT_LOG, parseAllowedTelegramIds, selectDefaultBroker, isCryptoSymbol };

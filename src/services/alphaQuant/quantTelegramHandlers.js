@@ -20,7 +20,7 @@ const { defaultPersistenceService } = require('./quantPersistenceService');
 const globalSwarm = new GlobalQuantSwarm();
 const daemon24x7 = new Global24x7QuantDaemon({ minConfidenceThreshold: 80 });
 const dataFeed = new MarketDataFeed();
-const scorer = new ConfluenceScorer({ minConfidenceThreshold: 60 });
+const scorer = new ConfluenceScorer({ minConfidenceThreshold: 75 });
 const optionRadar = new OptionChainRadar();
 const potentialAgent = new AlphaPotentialAgent();
 const forexFeed = new ForexFeed();
@@ -72,12 +72,15 @@ async function handleQuantSummary() {
  */
 async function handleNiftyQuant() {
   try {
-    const rawCandles = await dataFeed.fetchCandles(BENCHMARK_SYMBOL, '5m', '2d');
-    if (!rawCandles || rawCandles.length < 25) {
+    const rawCandles = await dataFeed.fetchCandles(BENCHMARK_SYMBOL, '5m', '5d');
+    if (!rawCandles || rawCandles.length < 50) {
       return { success: false, command: 'nifty', message: '⚠️ Market data feed connection delay. Nifty 50 tick candles currently refreshing.' };
     }
 
     const enriched = dataFeed.enrichIndicators(rawCandles);
+    if (!enriched || enriched.length < 26) {
+      return { success: false, command: 'nifty', message: '⚠️ Market data indicator warmup in progress. Please retry shortly.' };
+    }
     const curr = enriched[enriched.length - 1];
     const prev = enriched[enriched.length - 2];
     const history = enriched.slice(-25, -1);
@@ -103,17 +106,19 @@ async function handleNiftyQuant() {
     msg += `⚡ *India VIX*: ${vixData.vix} [${vixData.regime}]\n`;
     msg += `─────────────────────────\n\n`;
 
-    msg += `🎯 *ATM Contracts (${atmStrike} Strike)*:\n`;
-    msg += `• *NIFTY ${atmStrike} CE*: ~₹${callPrice} (Delta: +0.52)\n`;
-    msg += `• *NIFTY ${atmStrike} PE*: ~₹${putPrice} (Delta: -0.48)\n\n`;
+    const niftyLotSize = Number(process.env.NIFTY_LOT_SIZE || 65);
 
-    msg += `⚖️ *Dynamic Sniper Targets (1 Lot = 25 Qty)*:\n`;
-    msg += `• Stop-Loss: *${rr.optionSlPoints} pts* (~₹${Math.round(rr.optionSlPoints * 25)} max risk)\n`;
+    msg += `🎯 *ATM Contracts (${atmStrike} Strike — BS Theoretical Model)*:\n`;
+    msg += `• *NIFTY ${atmStrike} CE*: ~₹${callPrice} [BS Model] (Delta: +0.52)\n`;
+    msg += `• *NIFTY ${atmStrike} PE*: ~₹${putPrice} [BS Model] (Delta: -0.48)\n\n`;
+
+    msg += `⚖️ *Dynamic Sniper Targets (1 Lot = ${niftyLotSize} Qty)*:\n`;
+    msg += `• Stop-Loss: *${rr.optionSlPoints} pts* (~₹${Math.round(rr.optionSlPoints * niftyLotSize)} max risk)\n`;
     msg += `• Target 1: *+${rr.optionTarget1Points} pts* (Trail SL to Cost + 1.5pt)\n`;
-    msg += `• Target 2: *+${rr.optionTarget2Points} pts* (+₹${Math.round(rr.optionTarget2Points * 25)} profit)\n`;
-    msg += `• Monster Runner: *+${rr.optionMonsterPoints} pts* (+₹${Math.round(rr.optionMonsterPoints * 25)} jackpot)\n\n`;
+    msg += `• Target 2: *+${rr.optionTarget2Points} pts* (+₹${Math.round(rr.optionTarget2Points * niftyLotSize)} profit)\n`;
+    msg += `• Monster Runner: *+${rr.optionMonsterPoints} pts* (+₹${Math.round(rr.optionMonsterPoints * niftyLotSize)} jackpot)\n\n`;
 
-    msg += `📊 *Confluence Setup*: *${signal.score}%* [${signal.direction}]\n`;
+    msg += `📊 *Confluence Setup*: *${signal.score}%* [${signal.direction || signal.action || 'NEUTRAL'}]\n`;
     msg += `• PCR (Synthetic Model): *${optionChain.pcr}* [${optionChain.sentiment}]\n`;
     msg += `• Key Call Wall: ₹${optionChain.callResistanceWall} | Put Base: ₹${optionChain.putSupportWall}\n`;
 

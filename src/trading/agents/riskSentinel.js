@@ -217,46 +217,51 @@ class RiskSentinel {
     }
 
     // 5. Stop-Loss & Take-Profit Rigorous Validation
-    if (!stopLoss || typeof stopLoss !== "number" || isNaN(stopLoss) || stopLoss <= 0) {
+    const hasStopLoss = stopLoss !== null && stopLoss !== undefined;
+    if (hasStopLoss && (typeof stopLoss !== "number" || isNaN(stopLoss) || stopLoss <= 0)) {
       return this.reject(decisionId, agentId, symbol, side, "MISSING_OR_INVALID_STOP_LOSS: Every order must specify a strictly positive stopLoss.");
     }
 
-    if (!takeProfit || typeof takeProfit !== "number" || isNaN(takeProfit) || takeProfit <= 0) {
+    const hasTakeProfit = takeProfit !== null && takeProfit !== undefined;
+    if (hasTakeProfit && (typeof takeProfit !== "number" || isNaN(takeProfit) || takeProfit <= 0)) {
       return this.reject(decisionId, agentId, symbol, side, "MISSING_OR_INVALID_TAKE_PROFIT: Every order must specify a strictly positive takeProfit.");
     }
 
     // Bi-Directional SL/TP Geometry Validation
     if (side === "BUY") {
-      if (stopLoss >= entryPrice) {
+      if (hasStopLoss && stopLoss >= entryPrice) {
         return this.reject(decisionId, agentId, symbol, side, `INVALID_LONG_STOP_LOSS: For BUY order, stopLoss (${stopLoss}) must be strictly below entryPrice (${entryPrice}).`);
       }
-      if (takeProfit <= entryPrice) {
+      if (hasTakeProfit && takeProfit <= entryPrice) {
         return this.reject(decisionId, agentId, symbol, side, `INVALID_LONG_TAKE_PROFIT: For BUY order, takeProfit (${takeProfit}) must be strictly above entryPrice (${entryPrice}).`);
       }
     } else if (side === "SELL") {
-      if (stopLoss <= entryPrice) {
+      if (hasStopLoss && stopLoss <= entryPrice) {
         return this.reject(decisionId, agentId, symbol, side, `INVALID_SHORT_STOP_LOSS: For SELL order, stopLoss (${stopLoss}) must be strictly above entryPrice (${entryPrice}).`);
       }
-      if (takeProfit >= entryPrice) {
+      if (hasTakeProfit && takeProfit >= entryPrice) {
         return this.reject(decisionId, agentId, symbol, side, `INVALID_SHORT_TAKE_PROFIT: For SELL order, takeProfit (${takeProfit}) must be strictly below entryPrice (${entryPrice}).`);
       }
     } else {
       return this.reject(decisionId, agentId, symbol, side, `UNKNOWN_ORDER_SIDE: Side '${side}' is not recognized. Must be 'BUY' or 'SELL'.`);
     }
 
-    // Risk to Reward Ratio Validation
-    const stopDistance = Math.abs(entryPrice - stopLoss);
-    const targetDistance = Math.abs(takeProfit - entryPrice);
-    const calculatedRR = targetDistance / stopDistance;
+    // Risk to Reward Ratio Validation (when both stopLoss and takeProfit are provided)
+    const stopDistance = hasStopLoss ? Math.abs(entryPrice - stopLoss) : 0;
+    let calculatedRR = this.policy.minRiskRewardRatio;
+    if (hasTakeProfit && hasStopLoss && stopDistance > 0) {
+      const targetDistance = Math.abs(takeProfit - entryPrice);
+      calculatedRR = targetDistance / stopDistance;
 
-    if (calculatedRR < this.policy.minRiskRewardRatio) {
-      return this.reject(
-        decisionId,
-        agentId,
-        symbol,
-        side,
-        `UNFAVORABLE_RISK_REWARD: Risk-reward ratio ${calculatedRR.toFixed(2)} is below minimum threshold ${this.policy.minRiskRewardRatio}.`
-      );
+      if (calculatedRR < this.policy.minRiskRewardRatio) {
+        return this.reject(
+          decisionId,
+          agentId,
+          symbol,
+          side,
+          `UNFAVORABLE_RISK_REWARD: Risk-reward ratio ${calculatedRR.toFixed(2)} is below minimum threshold ${this.policy.minRiskRewardRatio}.`
+        );
+      }
     }
 
     // 6. Duplicate Signal Suppression
@@ -332,20 +337,7 @@ class RiskSentinel {
       }
     }
 
-    // 12. Concentration & Single-Asset Exposure Check
-    const tradeNotional = quantity * entryPrice;
-    const singleAssetExposurePct = (tradeNotional / summary.totalEquity) * 100;
-    if (singleAssetExposurePct > this.policy.maxSingleAssetExposurePct) {
-      return this.reject(
-        decisionId,
-        agentId,
-        symbol,
-        side,
-        `SINGLE_ASSET_EXPOSURE_EXCEEDED: Trade exposure ${singleAssetExposurePct.toFixed(2)}% exceeds concentration limit ${this.policy.maxSingleAssetExposurePct}%.`
-      );
-    }
-
-    // 13. Risk-Per-Trade Sizing Check (Dollar Risk / Total Equity)
+    // 12. Risk-Per-Trade Sizing Check (Dollar Risk / Total Equity)
     const totalTradeRisk = stopDistance * quantity;
     const riskPct = (totalTradeRisk / summary.totalEquity) * 100;
     if (riskPct > this.policy.maxRiskPerTradePct) {
@@ -355,6 +347,19 @@ class RiskSentinel {
         symbol,
         side,
         `RISK_PER_TRADE_EXCEEDED: Trade risk ${riskPct.toFixed(2)}% exceeds max allowable ${this.policy.maxRiskPerTradePct}% per position.`
+      );
+    }
+
+    // 13. Concentration & Single-Asset Exposure Check
+    const tradeNotional = quantity * entryPrice;
+    const singleAssetExposurePct = (tradeNotional / summary.totalEquity) * 100;
+    if (singleAssetExposurePct > this.policy.maxSingleAssetExposurePct) {
+      return this.reject(
+        decisionId,
+        agentId,
+        symbol,
+        side,
+        `SINGLE_ASSET_EXPOSURE_EXCEEDED: Trade exposure ${singleAssetExposurePct.toFixed(2)}% exceeds concentration limit ${this.policy.maxSingleAssetExposurePct}%.`
       );
     }
 

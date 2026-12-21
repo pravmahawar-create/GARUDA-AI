@@ -1,0 +1,1529 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>GARUDA OS — WhatsApp Campaign & Delivery Command</title>
+  <meta name="theme-color" content="#05080f" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg-base: #05080f;
+      --bg-elev: #0b111d;
+      --bg-glass: rgba(13, 19, 32, 0.72);
+      --bg-glass-strong: rgba(15, 23, 39, 0.92);
+      --border: rgba(148, 163, 184, 0.14);
+      --border-strong: rgba(148, 163, 184, 0.24);
+      --text: #f1f5f9;
+      --text-muted: #94a3b8;
+      --text-dim: #64748b;
+      --emerald: #10b981;
+      --emerald-soft: rgba(16, 185, 129, 0.14);
+      --cyan: #22d3ee;
+      --cyan-soft: rgba(34, 211, 238, 0.14);
+      --amber: #f59e0b;
+      --amber-soft: rgba(245, 158, 11, 0.14);
+      --rose: #f43f5e;
+      --rose-soft: rgba(244, 63, 94, 0.14);
+      --indigo: #818cf8;
+      --indigo-soft: rgba(129, 140, 248, 0.14);
+      --radius: 14px;
+      --radius-sm: 10px;
+      --shadow: 0 20px 50px rgba(0, 0, 0, 0.48);
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100dvh;
+      overflow: hidden;
+      overscroll-behavior: none;
+      background:
+        radial-gradient(900px 500px at 10% -10%, rgba(16, 185, 129, 0.12), transparent 60%),
+        radial-gradient(800px 450px at 90% -10%, rgba(34, 211, 238, 0.11), transparent 55%),
+        radial-gradient(700px 450px at 50% 110%, rgba(99, 102, 241, 0.08), transparent 60%),
+        var(--bg-base);
+      color: var(--text);
+      font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .mono { font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace; }
+
+    .app-shell {
+      display: flex;
+      flex-direction: column;
+      height: 100dvh;
+      width: 100%;
+      overflow: hidden;
+    }
+
+    /* Anchored Top Header */
+    .topbar {
+      flex-shrink: 0;
+      z-index: 40;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 20px;
+      background: rgba(5, 8, 15, 0.84);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-width: 0;
+    }
+
+    .sigil {
+      width: 38px;
+      height: 38px;
+      border-radius: 11px;
+      display: grid;
+      place-items: center;
+      background: linear-gradient(135deg, rgba(16,185,129,0.22), rgba(34,211,238,0.22));
+      border: 1px solid rgba(34, 211, 238, 0.35);
+      box-shadow: 0 0 24px rgba(16, 185, 129, 0.18);
+      font-weight: 800;
+      font-size: 16px;
+      color: var(--cyan);
+      flex-shrink: 0;
+    }
+
+    .brand-title {
+      font-size: 15px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .brand-sub {
+      font-size: 11px;
+      color: var(--text-muted);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-top: 1px;
+    }
+
+    .top-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+    }
+
+    /* Badges & Pills */
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+      border: 1px solid transparent;
+      white-space: nowrap;
+    }
+
+    .badge-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: currentColor;
+      box-shadow: 0 0 8px currentColor;
+    }
+
+    .badge-amber { background: var(--amber-soft); color: var(--amber); border-color: rgba(245,158,11,0.3); }
+    .badge-emerald { background: var(--emerald-soft); color: var(--emerald); border-color: rgba(16,185,129,0.32); }
+    .badge-cyan { background: var(--cyan-soft); color: var(--cyan); border-color: rgba(34,211,238,0.32); }
+    .badge-rose { background: var(--rose-soft); color: var(--rose); border-color: rgba(244,63,94,0.34); }
+    .badge-indigo { background: var(--indigo-soft); color: var(--indigo); border-color: rgba(129,140,248,0.32); }
+    .badge-slate { background: rgba(148,163,184,0.1); color: var(--text-muted); border-color: var(--border); }
+
+    /* Buttons */
+    .btn {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.04);
+      color: var(--text);
+      padding: 8px 13px;
+      border-radius: var(--radius-sm);
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      transition: transform 0.16s cubic-bezier(0.16, 1, 0.3, 1), background 0.16s ease, border-color 0.16s ease, opacity 0.16s ease;
+      white-space: nowrap;
+      user-select: none;
+    }
+
+    .btn:hover { background: rgba(255,255,255,0.08); border-color: var(--border-strong); }
+    .btn:active { transform: scale(0.975); }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; transform: none; }
+
+    .btn-primary {
+      background: linear-gradient(135deg, #10b981, #06b6d4);
+      color: #031512;
+      border-color: transparent;
+      font-weight: 700;
+      box-shadow: 0 6px 20px rgba(16, 185, 129, 0.25);
+    }
+    .btn-primary:hover { filter: brightness(1.07); background: linear-gradient(135deg, #10b981, #06b6d4); }
+
+    .btn-danger { background: var(--rose-soft); color: var(--rose); border-color: rgba(244,63,94,0.3); }
+    .btn-sm { padding: 5px 10px; font-size: 11.5px; border-radius: 8px; }
+
+    /* Scrollable Main Area */
+    .main-scroll {
+      flex: 1;
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+      overscroll-behavior-y: contain;
+      padding: 20px;
+      transform: translateZ(0);
+      backface-visibility: hidden;
+    }
+
+    .container {
+      max-width: 1380px;
+      margin: 0 auto;
+      padding-bottom: 64px;
+    }
+
+    /* Safety Gate Banner */
+    .safety-banner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      padding: 12px 16px;
+      border-radius: var(--radius);
+      border: 1px solid rgba(245, 158, 11, 0.28);
+      background: linear-gradient(90deg, rgba(245, 158, 11, 0.09), rgba(13, 19, 32, 0.65));
+      margin-bottom: 18px;
+      font-size: 12.5px;
+    }
+    .safety-banner.live {
+      border-color: rgba(16, 185, 129, 0.32);
+      background: linear-gradient(90deg, rgba(16, 185, 129, 0.1), rgba(13, 19, 32, 0.65));
+    }
+
+    /* KPI Grid */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+
+    .kpi-card {
+      background: var(--bg-glass);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 15px 16px;
+      position: relative;
+      overflow: hidden;
+      transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.18s ease;
+    }
+
+    .kpi-card:hover {
+      border-color: var(--border-strong);
+      transform: translateY(-2px);
+    }
+
+    .kpi-card::after {
+      content: "";
+      position: absolute;
+      inset: 0 0 auto 0;
+      height: 2px;
+      background: linear-gradient(90deg, var(--accent, var(--cyan)), transparent);
+      opacity: 0.7;
+    }
+
+    .kpi-label {
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-muted);
+      font-weight: 600;
+    }
+
+    .kpi-value {
+      font-size: 24px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      margin-top: 8px;
+      line-height: 1.1;
+    }
+
+    .kpi-sub {
+      font-size: 11px;
+      color: var(--text-dim);
+      margin-top: 6px;
+    }
+
+    /* Unit Economics Strip */
+    .econ-strip {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+      padding: 11px 16px;
+      border-radius: var(--radius);
+      background: var(--bg-glass);
+      border: 1px solid var(--border);
+      margin-bottom: 18px;
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+    .econ-strip strong { color: var(--text); }
+
+    /* Tabs */
+    .tabs-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 14px;
+    }
+
+    .tabs {
+      display: inline-flex;
+      background: rgba(11, 17, 29, 0.9);
+      border: 1px solid var(--border);
+      border-radius: 11px;
+      padding: 4px;
+      gap: 4px;
+      overflow-x: auto;
+      overscroll-behavior-x: contain;
+      touch-action: pan-x;
+      scrollbar-width: none;
+    }
+    .tabs::-webkit-scrollbar { display: none; }
+
+    .tab-btn {
+      border: none;
+      background: transparent;
+      color: var(--text-muted);
+      font-size: 12.5px;
+      font-weight: 600;
+      padding: 7px 14px;
+      border-radius: 8px;
+      cursor: pointer;
+      transition: background 0.15s ease, color 0.15s ease;
+      white-space: nowrap;
+    }
+    .tab-btn.active {
+      background: rgba(34, 211, 238, 0.15);
+      color: var(--cyan);
+    }
+
+    /* Glass Panel & Table */
+    .panel {
+      background: var(--bg-glass);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+      box-shadow: var(--shadow);
+    }
+
+    .panel-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 14px 18px;
+      border-bottom: 1px solid var(--border);
+      flex-wrap: wrap;
+    }
+
+    .panel-title { font-size: 14px; font-weight: 700; }
+
+    .table-wrap {
+      width: 100%;
+      overflow-x: auto;
+      overscroll-behavior-x: contain;
+      -webkit-overflow-scrolling: touch;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12.5px;
+      min-width: 820px;
+    }
+
+    th {
+      text-align: left;
+      font-size: 10.5px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-dim);
+      font-weight: 700;
+      padding: 11px 16px;
+      background: rgba(255,255,255,0.02);
+      border-bottom: 1px solid var(--border);
+      white-space: nowrap;
+    }
+
+    td {
+      padding: 12px 16px;
+      border-bottom: 1px solid rgba(148, 163, 184, 0.08);
+      vertical-align: middle;
+    }
+
+    tr:last-child td { border-bottom: none; }
+    tbody tr:hover { background: rgba(255,255,255,0.025); }
+
+    .progress-bar {
+      width: 120px;
+      height: 6px;
+      background: rgba(148,163,184,0.14);
+      border-radius: 999px;
+      overflow: hidden;
+      display: flex;
+      margin-top: 5px;
+    }
+    .progress-seg { height: 100%; }
+
+    .empty-state {
+      text-align: center;
+      padding: 52px 24px;
+      color: var(--text-muted);
+    }
+    .empty-state h3 { color: var(--text); margin: 0 0 6px; font-size: 16px; }
+    .empty-state p { margin: 0 0 18px; font-size: 13px; max-width: 460px; margin-inline: auto; }
+
+    /* Modal / Drawer */
+    .overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 90;
+      background: rgba(2, 6, 14, 0.72);
+      backdrop-filter: blur(8px);
+      display: none;
+      align-items: center;
+      justify-content: flex-end;
+    }
+    .overlay.open { display: flex; }
+    .overlay.center { justify-content: center; padding: 16px; }
+
+    .drawer {
+      width: min(680px, 100%);
+      height: 100dvh;
+      background: var(--bg-glass-strong);
+      border-left: 1px solid var(--border-strong);
+      display: flex;
+      flex-direction: column;
+      box-shadow: -20px 0 60px rgba(0, 0, 0, 0.65);
+      animation: slideIn 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    .modal-card {
+      width: min(440px, 100%);
+      background: var(--bg-glass-strong);
+      border: 1px solid var(--border-strong);
+      border-radius: 16px;
+      padding: 24px;
+      box-shadow: var(--shadow);
+    }
+
+    @keyframes slideIn {
+      from { transform: translateX(36px); opacity: 0.7; }
+      to { transform: translateX(0); opacity: 1; }
+    }
+
+    .drawer-head {
+      padding: 16px 20px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-shrink: 0;
+    }
+    .drawer-body {
+      flex: 1;
+      overflow-y: auto;
+      padding: 20px;
+      -webkit-overflow-scrolling: touch;
+    }
+    .drawer-foot {
+      padding: 14px 20px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 10px;
+      flex-shrink: 0;
+      background: rgba(5, 8, 15, 0.55);
+    }
+
+    /* Form Controls */
+    .form-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+    }
+    .field { display: flex; flex-direction: column; gap: 5px; margin-bottom: 12px; }
+    .field.full { grid-column: 1 / -1; }
+    label { font-size: 11.5px; font-weight: 600; color: var(--text-muted); }
+
+    input, select, textarea {
+      width: 100%;
+      background: rgba(5, 8, 15, 0.78);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 9px 12px;
+      color: var(--text);
+      font-size: 13px;
+      font-family: inherit;
+      outline: none;
+      transition: border-color 0.15s ease;
+    }
+    input:focus, select:focus, textarea:focus { border-color: var(--cyan); }
+    textarea { resize: vertical; min-height: 92px; }
+
+    /* Dropzone */
+    .dropzone {
+      border: 1.5px dashed rgba(34, 211, 238, 0.36);
+      background: rgba(34, 211, 238, 0.04);
+      border-radius: 12px;
+      padding: 16px;
+      text-align: center;
+      cursor: pointer;
+      transition: background 0.15s ease, border-color 0.15s ease;
+      font-size: 12.5px;
+      color: var(--text-muted);
+      margin-bottom: 10px;
+    }
+    .dropzone.dragover {
+      background: rgba(34, 211, 238, 0.12);
+      border-color: var(--cyan);
+    }
+
+    .preflight-box {
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: rgba(5, 8, 15, 0.65);
+      padding: 14px;
+      margin-top: 8px;
+      font-size: 12px;
+    }
+
+    .mini-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 8px;
+      margin-top: 10px;
+    }
+    .mini-stat {
+      background: rgba(255,255,255,0.03);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 8px 10px;
+    }
+    .mini-stat span { display: block; font-size: 10px; color: var(--text-dim); text-transform: uppercase; }
+    .mini-stat strong { font-size: 14px; }
+
+    .finding {
+      margin-top: 8px;
+      padding: 8px 10px;
+      border-radius: 8px;
+      border: 1px solid rgba(244,63,94,0.3);
+      background: rgba(244,63,94,0.08);
+      font-size: 12px;
+    }
+    .finding.warn {
+      border-color: rgba(245,158,11,0.3);
+      background: rgba(245,158,11,0.08);
+    }
+
+    .toast-wrap {
+      position: fixed;
+      bottom: 18px;
+      right: 18px;
+      z-index: 120;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      max-width: 340px;
+    }
+    .toast {
+      background: rgba(11, 17, 29, 0.96);
+      border: 1px solid var(--border-strong);
+      border-left: 3px solid var(--cyan);
+      padding: 10px 14px;
+      border-radius: 10px;
+      font-size: 12.5px;
+      box-shadow: var(--shadow);
+    }
+    .toast.error { border-left-color: var(--rose); }
+    .toast.success { border-left-color: var(--emerald); }
+
+    .funnel-bar {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 8px;
+      margin-bottom: 16px;
+    }
+    .funnel-step {
+      padding: 10px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: rgba(255,255,255,0.025);
+      text-align: center;
+    }
+    .funnel-step span { display: block; font-size: 10px; color: var(--text-dim); text-transform: uppercase; }
+    .funnel-step strong { display: block; font-size: 18px; margin-top: 3px; }
+
+    .hidden { display: none !important; }
+
+    @media (max-width: 1120px) {
+      .kpi-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    }
+    @media (max-width: 680px) {
+      .topbar { padding: 10px 14px; }
+      .main-scroll { padding: 14px; }
+      .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+      .form-grid { grid-template-columns: 1fr; }
+      .mini-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .funnel-bar { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Anchored Executive Header -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="sigil">G</div>
+        <div>
+          <div class="brand-title">GARUDA OS — WhatsApp Campaign Command</div>
+          <div class="brand-sub">
+            <span>Direct Meta Cloud API</span>
+            <span>•</span>
+            <span id="cloudPill">Checking Cloud API…</span>
+          </div>
+        </div>
+      </div>
+      <div class="top-actions">
+        <span id="modeBadge" class="badge badge-amber"><span class="badge-dot"></span>DRY-RUN SAFE</span>
+        <button class="btn" id="btnAuth" title="Configure API token">🔑 Access Key</button>
+        <button class="btn" id="btnRefresh" title="Refresh data">↻ Refresh</button>
+        <button class="btn btn-primary" id="btnNewCampaign">+ New Campaign</button>
+      </div>
+    </header>
+
+    <!-- Scrollable Content Body -->
+    <main class="main-scroll">
+      <div class="container">
+        <div id="safetyBanner" class="safety-banner">
+          <div>
+            <strong>Safety Gate Active (Dry-Run Mode):</strong>
+            Real WhatsApp messages are blocked by default (<span class="mono">WA_CAMPAIGN_LIVE_ENABLED=false</span>). You can safely test CSV parsing, compliance scanning, wallet math, and delivery reports with zero accidental sends.
+          </div>
+          <span class="badge badge-amber">0% BSP Markup</span>
+        </div>
+
+        <!-- 6 Frosted Glass KPI Cards -->
+        <section class="kpi-grid">
+          <div class="kpi-card" style="--accent: var(--cyan)">
+            <div class="kpi-label">Total Sent</div>
+            <div class="kpi-value mono" id="kpiSent">0</div>
+            <div class="kpi-sub" id="kpiCampaigns">0 campaigns tracked</div>
+          </div>
+          <div class="kpi-card" style="--accent: var(--emerald)">
+            <div class="kpi-label">Delivered %</div>
+            <div class="kpi-value mono" id="kpiDeliveredPct">0%</div>
+            <div class="kpi-sub" id="kpiDeliveredCount">0 delivered</div>
+          </div>
+          <div class="kpi-card" style="--accent: var(--indigo)">
+            <div class="kpi-label">Read %</div>
+            <div class="kpi-value mono" id="kpiReadPct">0%</div>
+            <div class="kpi-sub" id="kpiReadCount">0 read</div>
+          </div>
+          <div class="kpi-card" style="--accent: var(--rose)">
+            <div class="kpi-label">Failed</div>
+            <div class="kpi-value mono" id="kpiFailed">0</div>
+            <div class="kpi-sub" id="kpiComplianceWarns">0 compliance warnings</div>
+          </div>
+          <div class="kpi-card" style="--accent: var(--emerald)">
+            <div class="kpi-label">Profit Margin</div>
+            <div class="kpi-value mono" id="kpiMargin">₹0.00</div>
+            <div class="kpi-sub" id="kpiRevenue">Rev ₹0.00 • Cost ₹0.00</div>
+          </div>
+          <div class="kpi-card" style="--accent: var(--amber)">
+            <div class="kpi-label">Wallet Credits</div>
+            <div class="kpi-value mono" id="kpiWallet">₹0.00</div>
+            <div class="kpi-sub" id="kpiSuppression">0 opted-out suppressed</div>
+          </div>
+        </section>
+
+        <!-- Unit Economics Breakdown Strip -->
+        <section class="econ-strip" id="econStrip">
+          <div>
+            <strong>Marketing Unit Economics:</strong>
+            Meta Base <span class="mono">₹0.8631</span> + 18% GST = <strong class="mono">₹1.0185/msg</strong>
+            &nbsp;|&nbsp; Client Rate <strong class="mono">₹1.30/msg</strong>
+            &nbsp;|&nbsp; Net Margin <strong class="mono" style="color:var(--emerald)">₹0.2815/msg (21.65%)</strong>
+          </div>
+          <div>
+            <strong>Utility:</strong> <span class="mono">₹0.15 + 18% GST = ₹0.177/msg</span>
+          </div>
+        </section>
+
+        <!-- Tabs -->
+        <div class="tabs-bar">
+          <div class="tabs">
+            <button class="tab-btn active" data-tab="campaigns">Campaigns</button>
+            <button class="tab-btn" data-tab="wallet">Wallet Ledger</button>
+            <button class="tab-btn" data-tab="suppression">Opt-Out Suppression</button>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button class="btn btn-sm" id="btnLoadSample">✨ Load Sample Preview</button>
+          </div>
+        </div>
+
+        <!-- Tab: Campaigns -->
+        <section id="tab-campaigns" class="panel">
+          <div class="panel-head">
+            <div class="panel-title">Live Campaign Registry</div>
+            <span class="badge badge-slate" id="campaignCountBadge">0 total</span>
+          </div>
+          <div class="table-wrap" id="campaignsTableWrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Campaign</th>
+                  <th>Mode / Status</th>
+                  <th>Compliance</th>
+                  <th>Delivery Funnel</th>
+                  <th>Cost / Margin</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="campaignsTbody"></tbody>
+            </table>
+          </div>
+          <div class="empty-state hidden" id="campaignsEmpty">
+            <h3>No campaigns yet</h3>
+            <p>Create your first direct Meta Cloud API campaign or load a safe dry-run sample preview to explore live delivery tracking, compliance scanning, and CSV reporting.</p>
+            <div style="display:flex; gap:10px; justify-content:center; flex-wrap:wrap;">
+              <button class="btn btn-primary" onclick="openCreator()">+ Create Campaign</button>
+              <button class="btn" onclick="loadSample()">✨ Load Sample Preview</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Tab: Wallet -->
+        <section id="tab-wallet" class="panel hidden">
+          <div class="panel-head">
+            <div class="panel-title">Prepaid Credit Wallet & Ledger</div>
+            <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+              <input id="topupAmount" type="number" min="1" step="100" placeholder="Amount ₹" style="width:130px; padding:6px 10px;" />
+              <input id="topupNote" type="text" placeholder="Reference / Note" style="width:180px; padding:6px 10px;" />
+              <button class="btn btn-primary btn-sm" id="btnTopup">+ Add Credits</button>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Time</th>
+                  <th>Type</th>
+                  <th>Amount (INR)</th>
+                  <th>Balance After</th>
+                  <th>Reference</th>
+                  <th>Note</th>
+                </tr>
+              </thead>
+              <tbody id="walletTbody"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- Tab: Suppression -->
+        <section id="tab-suppression" class="panel hidden">
+          <div class="panel-head">
+            <div class="panel-title">Opt-Out / DND Suppression List</div>
+            <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+              <input id="suppressPhones" type="text" placeholder="+919876543210, 9123456789" style="width:240px; padding:6px 10px;" />
+              <input id="suppressReason" type="text" value="STOP_OPT_OUT" style="width:140px; padding:6px 10px;" />
+              <button class="btn btn-danger btn-sm" id="btnAddSuppress">+ Suppress</button>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Phone (E.164)</th>
+                  <th>Reason</th>
+                  <th>Added At</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody id="suppressionTbody"></tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <!-- Campaign Creator Drawer -->
+  <div class="overlay" id="creatorOverlay">
+    <div class="drawer">
+      <div class="drawer-head">
+        <div>
+          <div style="font-size:15px; font-weight:700;">New WhatsApp Campaign</div>
+          <div style="font-size:11.5px; color:var(--text-muted);">CSV parser • E.164 dedupe • Pre-flight compliance • Dry-run safe</div>
+        </div>
+        <button class="btn btn-sm" onclick="closeCreator()">✕</button>
+      </div>
+      <div class="drawer-body">
+        <div class="form-grid">
+          <div class="field full">
+            <label for="cName">Campaign Name *</label>
+            <input id="cName" placeholder="e.g. Q2 Enterprise Renewal Broadcast" />
+          </div>
+          <div class="field">
+            <label for="cCategory">Meta Category</label>
+            <select id="cCategory">
+              <option value="marketing">Marketing (₹0.8631 + 18% GST = ₹1.0185)</option>
+              <option value="utility">Utility (₹0.15 + 18% GST = ₹0.177)</option>
+              <option value="authentication">Authentication (₹0.115 + 18% GST = ₹0.1357)</option>
+              <option value="service">Service (₹0.00)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="cLang">Template Language</label>
+            <select id="cLang">
+              <option value="en_US">English (en_US)</option>
+              <option value="en_IN">English India (en_IN)</option>
+              <option value="hi">Hindi (hi)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="cTemplateName">Approved Template Name *</label>
+            <input id="cTemplateName" class="mono" placeholder="garuda_renewal_v1" />
+          </div>
+          <div class="field">
+            <label for="cClientRate">Client Billing Rate (₹ / msg)</label>
+            <input id="cClientRate" type="number" step="0.01" min="0" value="1.30" />
+          </div>
+          <div class="field full">
+            <label for="cTemplateBody">Template Body (for Pre-Flight Compliance Scan & Variable Check)</label>
+            <textarea id="cTemplateBody" placeholder="Namaste {{1}}, your renewal report is ready. Reply STOP to opt out."></textarea>
+          </div>
+          <div class="field">
+            <label for="cBatchSize">Batch Size (rate-limit pacing)</label>
+            <input id="cBatchSize" type="number" min="1" max="100" value="20" />
+          </div>
+          <div class="field">
+            <label for="cBatchDelay">Batch Delay (ms)</label>
+            <input id="cBatchDelay" type="number" min="0" max="10000" value="250" />
+          </div>
+          <div class="field full">
+            <label>Recipients (Drag-and-drop CSV or paste phone numbers / CSV)</label>
+            <div class="dropzone" id="csvDropzone">
+              Drop a <strong>.csv</strong> or <strong>.txt</strong> file here, or click to browse
+              <input type="file" id="csvFileInput" accept=".csv,.txt" class="hidden" />
+            </div>
+            <textarea id="cRecipients" class="mono" placeholder="phone,name&#10;+919999000101,Aarav Sharma&#10;9999000102,Meera Patel"></textarea>
+          </div>
+        </div>
+
+        <div id="preflightResult" class="preflight-box hidden"></div>
+      </div>
+      <div class="drawer-foot">
+        <button class="btn" id="btnPreflight">🛡 Run Pre-Flight Check</button>
+        <button class="btn btn-primary" id="btnCreateCampaign">Create Campaign</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Campaign Detail & Delivery Report Drawer -->
+  <div class="overlay" id="detailOverlay">
+    <div class="drawer" style="width:min(820px, 100%);">
+      <div class="drawer-head">
+        <div>
+          <div style="font-size:15px; font-weight:700;" id="detailTitle">Campaign Report</div>
+          <div style="font-size:11.5px; color:var(--text-muted);" id="detailMeta">—</div>
+        </div>
+        <div style="display:flex; gap:8px;">
+          <button class="btn btn-sm" id="detailExportCsv">⬇ CSV</button>
+          <button class="btn btn-sm" id="detailExportJson">⬇ JSON</button>
+          <button class="btn btn-sm" onclick="closeDetail()">✕</button>
+        </div>
+      </div>
+      <div class="drawer-body">
+        <div class="funnel-bar" id="detailFunnel"></div>
+        <div style="display:flex; gap:10px; margin-bottom:12px; flex-wrap:wrap;">
+          <input id="detailSearch" placeholder="Search phone, name, or message ID…" style="flex:1; min-width:200px;" />
+          <select id="detailStatusFilter" style="width:160px;">
+            <option value="">All statuses</option>
+            <option value="queued">Queued</option>
+            <option value="sent">Sent</option>
+            <option value="delivered">Delivered</option>
+            <option value="read">Read</option>
+            <option value="failed">Failed</option>
+          </select>
+        </div>
+        <div class="table-wrap" style="border:1px solid var(--border); border-radius:10px;">
+          <table style="min-width:680px;">
+            <thead>
+              <tr>
+                <th>Recipient</th>
+                <th>Status</th>
+                <th>Message ID</th>
+                <th>Economics</th>
+                <th>Error / Notes</th>
+              </tr>
+            </thead>
+            <tbody id="detailRecipientsTbody"></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="drawer-foot">
+        <button class="btn btn-danger btn-sm" id="detailDeleteBtn">Delete</button>
+        <button class="btn btn-primary btn-sm" id="detailDispatchBtn">▶ Dispatch Campaign</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Auth Token Modal -->
+  <div class="overlay center" id="authOverlay">
+    <div class="modal-card">
+      <h3 style="margin:0 0 6px; font-size:17px;">GARUDA OS Access Key</h3>
+      <p style="margin:0 0 14px; font-size:12.5px; color:var(--text-muted); line-height:1.5;">
+        Enter your configured <span class="mono">WA_CAMPAIGN_API_TOKEN</span> or Founder key. Stored strictly in this browser tab's <span class="mono">sessionStorage</span>.
+      </p>
+      <div class="field">
+        <label for="authTokenInput">API Token / Founder Key</label>
+        <input id="authTokenInput" type="password" class="mono" placeholder="Enter token…" autocomplete="off" />
+      </div>
+      <div style="display:flex; justify-content:space-between; gap:10px; margin-top:16px;">
+        <button class="btn" id="btnClearToken">Clear Token</button>
+        <div style="display:flex; gap:8px;">
+          <button class="btn" onclick="closeAuth()">Cancel</button>
+          <button class="btn btn-primary" id="btnSaveToken">Unlock Dashboard</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast-wrap" id="toastWrap"></div>
+
+  <script>
+    const API_BASE = "/api/whatsapp-campaigns";
+    const TOKEN_KEY = "garuda_wa_campaign_token";
+    let activeDetailCampaign = null;
+    let lastOverview = null;
+
+    function getToken() {
+      try { return sessionStorage.getItem(TOKEN_KEY) || ""; } catch { return ""; }
+    }
+    function setToken(val) {
+      try {
+        if (val) sessionStorage.setItem(TOKEN_KEY, val);
+        else sessionStorage.removeItem(TOKEN_KEY);
+      } catch {}
+    }
+
+    function escapeHtml(str) {
+      return String(str ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
+
+    function fmtInr(num) {
+      const n = Number(num || 0);
+      return "₹" + n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
+
+    function toast(msg, type = "info") {
+      const wrap = document.getElementById("toastWrap");
+      const el = document.createElement("div");
+      el.className = "toast " + type;
+      el.textContent = msg;
+      wrap.appendChild(el);
+      setTimeout(() => { el.remove(); }, 3600);
+    }
+
+    async function apiFetch(path, opts = {}) {
+      const headers = Object.assign({ "Content-Type": "application/json" }, opts.headers || {});
+      const token = getToken();
+      if (token) headers["x-wa-campaign-token"] = token;
+      const res = await fetch(API_BASE + path, Object.assign({}, opts, { headers }));
+      if (res.status === 401 || res.status === 403) {
+        const data = await res.json().catch(() => ({}));
+        if (path !== "/status") openAuth();
+        throw new Error(data.message || data.error || "Authentication required");
+      }
+      return res;
+    }
+
+    function openAuth() {
+      document.getElementById("authTokenInput").value = getToken();
+      document.getElementById("authOverlay").classList.add("open");
+    }
+    function closeAuth() {
+      document.getElementById("authOverlay").classList.remove("open");
+    }
+
+    function openCreator() {
+      document.getElementById("creatorOverlay").classList.add("open");
+    }
+    function closeCreator() {
+      document.getElementById("creatorOverlay").classList.remove("open");
+    }
+
+    function closeDetail() {
+      document.getElementById("detailOverlay").classList.remove("open");
+      activeDetailCampaign = null;
+    }
+
+    function statusBadge(status) {
+      const s = String(status || "").toLowerCase();
+      if (s === "read") return '<span class="badge badge-indigo">READ</span>';
+      if (s === "delivered") return '<span class="badge badge-emerald">DELIVERED</span>';
+      if (s === "sent" || s === "completed") return '<span class="badge badge-cyan">' + escapeHtml(s.toUpperCase()) + '</span>';
+      if (s === "failed" || s === "blocked") return '<span class="badge badge-rose">' + escapeHtml(s.toUpperCase()) + '</span>';
+      return '<span class="badge badge-slate">' + escapeHtml((s || "DRAFT").toUpperCase()) + '</span>';
+    }
+
+    function complianceBadge(compliance) {
+      const st = compliance?.status || "PASS";
+      const score = compliance?.score ?? 100;
+      if (st === "BLOCK") return `<span class="badge badge-rose">BLOCK • ${score}</span>`;
+      if (st === "WARN") return `<span class="badge badge-amber">WARN • ${score}</span>`;
+      return `<span class="badge badge-emerald">PASS • ${score}</span>`;
+    }
+
+    async function loadStatus() {
+      try {
+        const res = await apiFetch("/status");
+        const data = await res.json();
+        const badge = document.getElementById("modeBadge");
+        const banner = document.getElementById("safetyBanner");
+        const cloudPill = document.getElementById("cloudPill");
+
+        if (data.liveEnabled) {
+          badge.className = "badge badge-emerald";
+          badge.innerHTML = '<span class="badge-dot"></span>LIVE META API';
+          banner.classList.add("live");
+          banner.innerHTML = '<div><strong>Live Meta Cloud API Enabled:</strong> Dispatched campaigns send real WhatsApp messages via Meta Graph API v20.0.</div><span class="badge badge-emerald">0% BSP Markup</span>';
+        } else {
+          badge.className = "badge badge-amber";
+          badge.innerHTML = '<span class="badge-dot"></span>DRY-RUN SAFE';
+          banner.classList.remove("live");
+          banner.innerHTML = '<div><strong>Dry-Run Safety Gate Active:</strong> <span class="mono">WA_CAMPAIGN_LIVE_ENABLED</span> is <span class="mono">false</span>. Zero real WhatsApp messages will be dispatched until explicitly enabled on the server.</div><span class="badge badge-cyan">Direct Meta Graph v20.0</span>';
+        }
+
+        cloudPill.textContent = data.cloudConfigured ? "Cloud API Configured" : "Cloud API Credentials Pending";
+        return data;
+      } catch (_err) {
+        return null;
+      }
+    }
+
+    async function loadAll() {
+      const status = await loadStatus();
+      if (!status || !status.authenticated) {
+        renderEmptyUnauth();
+        return;
+      }
+      try {
+        const [ovRes, wRes, sRes] = await Promise.all([
+          apiFetch("/overview"),
+          apiFetch("/wallet"),
+          apiFetch("/suppression")
+        ]);
+        const ovJson = await ovRes.json();
+        const wJson = await wRes.json();
+        const sJson = await sRes.json();
+
+        lastOverview = ovJson.data;
+        renderOverview(ovJson.data);
+        renderWallet(wJson.wallet);
+        renderSuppression(sJson.list || []);
+      } catch (err) {
+        toast(err.message, "error");
+      }
+    }
+
+    function renderEmptyUnauth() {
+      document.getElementById("campaignsTableWrap").classList.add("hidden");
+      const empty = document.getElementById("campaignsEmpty");
+      empty.classList.remove("hidden");
+      empty.innerHTML = `
+        <h3>Protected Command Console</h3>
+        <p>Enter your <span class="mono">WA_CAMPAIGN_API_TOKEN</span> or Founder key to view live campaigns, wallet credits, and delivery reports.</p>
+        <button class="btn btn-primary" onclick="openAuth()">🔑 Unlock Dashboard</button>
+      `;
+    }
+
+    function renderOverview(data) {
+      const k = data.kpis;
+      document.getElementById("kpiSent").textContent = k.totalSent.toLocaleString("en-IN");
+      document.getElementById("kpiCampaigns").textContent = `${k.totalCampaigns} campaign${k.totalCampaigns === 1 ? "" : "s"} tracked`;
+      document.getElementById("kpiDeliveredPct").textContent = `${k.deliveredPct}%`;
+      document.getElementById("kpiDeliveredCount").textContent = `${k.totalDelivered} delivered`;
+      document.getElementById("kpiReadPct").textContent = `${k.readPct}%`;
+      document.getElementById("kpiReadCount").textContent = `${k.totalRead} read`;
+      document.getElementById("kpiFailed").textContent = k.totalFailed.toLocaleString("en-IN");
+      document.getElementById("kpiComplianceWarns").textContent = `${k.complianceWarnings} compliance alert${k.complianceWarnings === 1 ? "" : "s"}`;
+      document.getElementById("kpiMargin").textContent = fmtInr(k.totalMarginInr);
+      document.getElementById("kpiRevenue").textContent = `Rev ${fmtInr(k.totalRevenueInr)} • Cost ${fmtInr(k.totalMetaCostInr)}`;
+      document.getElementById("kpiWallet").textContent = fmtInr(k.walletBalanceInr);
+      document.getElementById("kpiSuppression").textContent = `${k.suppressionCount} opted-out suppressed`;
+
+      const campaigns = data.campaigns || [];
+      document.getElementById("campaignCountBadge").textContent = `${campaigns.length} total`;
+      const tbody = document.getElementById("campaignsTbody");
+      const wrap = document.getElementById("campaignsTableWrap");
+      const empty = document.getElementById("campaignsEmpty");
+
+      if (campaigns.length === 0) {
+        wrap.classList.add("hidden");
+        empty.classList.remove("hidden");
+        empty.innerHTML = `
+          <h3>No campaigns yet</h3>
+          <p>Create your first direct Meta Cloud API campaign or load a safe dry-run sample preview to explore live delivery tracking, compliance scanning, and CSV reporting.</p>
+          <div style="display:flex; gap:10px; justify-content:center; flex-wrap:wrap;">
+            <button class="btn btn-primary" onclick="openCreator()">+ Create Campaign</button>
+            <button class="btn" onclick="loadSample()">✨ Load Sample Preview</button>
+          </div>
+        `;
+        return;
+      }
+
+      wrap.classList.remove("hidden");
+      empty.classList.add("hidden");
+
+      tbody.innerHTML = campaigns.map((c) => {
+        const s = c.summary || {};
+        const total = Math.max(1, s.total || c.recipientCount || 1);
+        const readW = ((s.read || 0) / total) * 100;
+        const delivW = (Math.max(0, (s.delivered || 0) - (s.read || 0)) / total) * 100;
+        const failW = ((s.failed || 0) / total) * 100;
+        const modePill = c.mode === "live"
+          ? '<span class="badge badge-emerald">LIVE</span>'
+          : '<span class="badge badge-amber">DRY-RUN</span>';
+
+        return `
+          <tr>
+            <td>
+              <div style="font-weight:600; color:var(--text);">${escapeHtml(c.name)} ${c.isSample ? '<span class="badge badge-slate" style="margin-left:4px;">SAMPLE</span>' : ''}</div>
+              <div class="mono" style="font-size:11px; color:var(--text-dim); margin-top:2px;">${escapeHtml(c.templateName)} • ${escapeHtml(c.category)} • ${s.total || 0} recipients</div>
+            </td>
+            <td>
+              <div style="display:flex; gap:6px; flex-wrap:wrap;">${modePill} ${statusBadge(c.status)}</div>
+            </td>
+            <td>${complianceBadge(c.compliance)}</td>
+            <td>
+              <div class="mono" style="font-size:11.5px;">
+                <span style="color:var(--cyan)">S:${s.sent || 0}</span> ·
+                <span style="color:var(--emerald)">D:${s.delivered || 0}</span> ·
+                <span style="color:var(--indigo)">R:${s.read || 0}</span> ·
+                <span style="color:var(--rose)">F:${s.failed || 0}</span>
+              </div>
+              <div class="progress-bar">
+                <div class="progress-seg" style="width:${readW}%; background:var(--indigo);"></div>
+                <div class="progress-seg" style="width:${delivW}%; background:var(--emerald);"></div>
+                <div class="progress-seg" style="width:${failW}%; background:var(--rose);"></div>
+              </div>
+            </td>
+            <td>
+              <div class="mono" style="font-size:12px;">${fmtInr(c.economics?.totalMetaCostInr)} <span style="color:var(--text-dim);">cost</span></div>
+              <div class="mono" style="font-size:11.5px; color:var(--emerald);">+${fmtInr(c.economics?.totalMarginInr)} margin</div>
+            </td>
+            <td>
+              <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                <button class="btn btn-sm" onclick="inspectCampaign('${escapeHtml(c.id)}')">Inspect</button>
+                ${s.queued > 0 && c.status !== "blocked" ? `<button class="btn btn-primary btn-sm" onclick="dispatchCampaign('${escapeHtml(c.id)}')">Dispatch</button>` : ""}
+                <button class="btn btn-sm" onclick="downloadReport('${escapeHtml(c.id)}','csv')">CSV</button>
+                <button class="btn btn-sm" onclick="downloadReport('${escapeHtml(c.id)}','json')">JSON</button>
+              </div>
+            </td>
+          </tr>
+        `;
+      }).join("");
+    }
+
+    function renderWallet(wallet) {
+      const rows = wallet?.ledger || [];
+      const tbody = document.getElementById("walletTbody");
+      if (!rows.length) {
+        tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; color:var(--text-dim); padding:28px;">No ledger transactions yet</td></tr>';
+        return;
+      }
+      tbody.innerHTML = rows.map((tx) => `
+        <tr>
+          <td class="mono" style="font-size:11.5px; color:var(--text-muted);">${escapeHtml(new Date(tx.createdAt).toLocaleString("en-IN"))}</td>
+          <td>${tx.type === "credit" ? '<span class="badge badge-emerald">CREDIT</span>' : '<span class="badge badge-rose">DEBIT</span>'}</td>
+          <td class="mono" style="font-weight:600; color:${tx.type === "credit" ? "var(--emerald)" : "var(--rose)"};">${tx.type === "credit" ? "+" : "-"}${fmtInr(tx.amountInr)}</td>
+          <td class="mono">${fmtInr(tx.balanceAfterInr)}</td>
+          <td class="mono" style="font-size:11.5px; color:var(--text-dim);">${escapeHtml(tx.reference)}</td>
+          <td>${escapeHtml(tx.note)}</td>
+        </tr>
+      `).join("");
+    }
+
+    function renderSuppression(list) {
+      const tbody = document.getElementById("suppressionTbody");
+      if (!list.length) {
+        tbody.innerHTML = '<tr><td colspan="4" style="text-align:center; color:var(--text-dim); padding:28px;">Suppression list is clean (0 opted-out numbers)</td></tr>';
+        return;
+      }
+      tbody.innerHTML = list.map((item) => `
+        <tr>
+          <td class="mono">${escapeHtml(item.phone)}</td>
+          <td><span class="badge badge-amber">${escapeHtml(item.reason)}</span></td>
+          <td class="mono" style="font-size:11.5px; color:var(--text-muted);">${escapeHtml(new Date(item.addedAt).toLocaleString("en-IN"))}</td>
+          <td><button class="btn btn-sm" onclick="removeSuppression('${escapeHtml(item.phone)}')">Remove</button></td>
+        </tr>
+      `).join("");
+    }
+
+    function getCreatorPayload() {
+      return {
+        name: document.getElementById("cName").value.trim(),
+        category: document.getElementById("cCategory").value,
+        language: document.getElementById("cLang").value,
+        templateName: document.getElementById("cTemplateName").value.trim(),
+        templateBody: document.getElementById("cTemplateBody").value.trim(),
+        clientRateInr: Number(document.getElementById("cClientRate").value || 1.3),
+        batchSize: Number(document.getElementById("cBatchSize").value || 20),
+        batchDelayMs: Number(document.getElementById("cBatchDelay").value || 250),
+        recipientsInput: document.getElementById("cRecipients").value
+      };
+    }
+
+    async function runPreflight() {
+      const box = document.getElementById("preflightResult");
+      try {
+        const res = await apiFetch("/campaigns/preview", {
+          method: "POST",
+          body: JSON.stringify(getCreatorPayload())
+        });
+        const json = await res.json();
+        if (!json.success) throw new Error(json.error || "Pre-flight failed");
+        const d = json.data;
+        const findingsHtml = (d.compliance.findings || []).map((f) => `
+          <div class="finding ${f.severity === "critical" ? "" : "warn"}">
+            <strong>${escapeHtml(f.label)}</strong>: ${escapeHtml(f.message)}
+            ${f.matchedTerms?.length ? `<div class="mono" style="margin-top:4px; font-size:11px;">Matched: ${escapeHtml(f.matchedTerms.join(", "))}</div>` : ""}
+          </div>
+        `).join("");
+
+        box.classList.remove("hidden");
+        box.innerHTML = `
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+            <strong>Pre-Flight Compliance & Cost Projection</strong>
+            ${complianceBadge(d.compliance)}
+          </div>
+          <div class="mini-grid">
+            <div class="mini-stat"><span>Valid</span><strong class="mono" style="color:var(--emerald)">${d.stats.validCount}</strong></div>
+            <div class="mini-stat"><span>Duplicates</span><strong class="mono">${d.stats.duplicateCount}</strong></div>
+            <div class="mini-stat"><span>Suppressed</span><strong class="mono" style="color:var(--amber)">${d.stats.suppressedCount}</strong></div>
+            <div class="mini-stat"><span>Invalid</span><strong class="mono" style="color:var(--rose)">${d.stats.invalidCount}</strong></div>
+          </div>
+          <div class="mini-grid">
+            <div class="mini-stat"><span>Meta Cost</span><strong class="mono">${fmtInr(d.economics.totalMetaCostInr)}</strong></div>
+            <div class="mini-stat"><span>Client Bill</span><strong class="mono">${fmtInr(d.economics.totalClientBillInr)}</strong></div>
+            <div class="mini-stat"><span>Profit Margin</span><strong class="mono" style="color:var(--emerald)">${fmtInr(d.economics.totalMarginInr)}</strong></div>
+            <div class="mini-stat"><span>Wallet OK?</span><strong style="color:${d.walletSufficient ? "var(--emerald)" : "var(--rose)"}">${d.walletSufficient ? "YES" : "LOW"}</strong></div>
+          </div>
+          ${findingsHtml || '<div style="margin-top:8px; color:var(--emerald);">✓ Zero compliance violations detected. Ready to create.</div>'}
+        `;
+      } catch (err) {
+        toast(err.message, "error");
+      }
+    }
+
+    async function createCampaign() {
+      try {
+        const res = await apiFetch("/campaigns", {
+          method: "POST",
+          body: JSON.stringify(getCreatorPayload())
+        });
+        const json = await res.json();
+        if (!res.ok || !json.success) throw new Error(json.error || "Failed to create campaign");
+        toast(`Campaign "${json.campaign.name}" created (${json.campaign.status})`, "success");
+        closeCreator();
+        await loadAll();
+        inspectCampaign(json.campaign.id);
+      } catch (err) {
+        toast(err.message, "error");
+      }
+    }
+
+    async function inspectCampaign(id) {
+      try {
+        const res = await apiFetch(`/campaigns/${encodeURIComponent(id)}`);
+        const json = await res.json();
+        if (!res.ok || !json.success) throw new Error(json.error || "Not found");
+        activeDetailCampaign = json.campaign;
+        renderDetail();
+        document.getElementById("detailOverlay").classList.add("open");
+      } catch (err) {
+        toast(err.message, "error");
+      }
+    }
+
+    function renderDetail() {
+      const c = activeDetailCampaign;
+      if (!c) return;
+      document.getElementById("detailTitle").textContent = c.name;
+      document.getElementById("detailMeta").textContent = `${c.templateName} • ${c.language} • ${c.mode.toUpperCase()} • Cost ${fmtInr(c.economics?.totalMetaCostInr)} • Margin +${fmtInr(c.economics?.totalMarginInr)}`;
+      const s = c.summary || {};
+      document.getElementById("detailFunnel").innerHTML = `
+        <div class="funnel-step"><span>Queued</span><strong class="mono">${s.queued || 0}</strong></div>
+        <div class="funnel-step"><span>Sent</span><strong class="mono" style="color:var(--cyan)">${s.sent || 0}</strong></div>
+        <div class="funnel-step"><span>Delivered</span><strong class="mono" style="color:var(--emerald)">${s.delivered || 0}</strong></div>
+        <div class="funnel-step"><span>Read</span><strong class="mono" style="color:var(--indigo)">${s.read || 0}</strong></div>
+        <div class="funnel-step"><span>Failed</span><strong class="mono" style="color:var(--rose)">${s.failed || 0}</strong></div>
+      `;
+
+      const q = document.getElementById("detailSearch").value.trim().toLowerCase();
+      const stFilter = document.getElementById("detailStatusFilter").value;
+      const rows = (c.recipients || []).filter((r) => {
+        if (stFilter && r.status !== stFilter) return false;
+        if (!q) return true;
+        return (r.phone || "").toLowerCase().includes(q)
+          || (r.name || "").toLowerCase().includes(q)
+          || (r.messageId || "").toLowerCase().includes(q);
+      });
+
+      document.getElementById("detailRecipientsTbody").innerHTML = rows.length ? rows.map((r) => `
+        <tr>
+          <td>
+            <div style="font-weight:600;">${escapeHtml(r.name || "—")}</div>
+            <div class="mono" style="font-size:11px; color:var(--text-dim);">${escapeHtml(r.phone)}</div>
+          </td>
+          <td>${statusBadge(r.status)}</td>
+          <td class="mono" style="font-size:11px; color:var(--text-muted);">${escapeHtml(r.messageId || "—")}</td>
+          <td class="mono" style="font-size:11px;">
+            <div>${fmtInr(r.metaTotalCostInr)} cost</div>
+            <div style="color:var(--emerald);">+${fmtInr(r.marginInr)}</div>
+          </td>
+          <td style="font-size:11.5px; color:${r.errorReason ? "var(--rose)" : "var(--text-dim)"};">
+            ${r.errorReason ? `${escapeHtml(r.errorCode)}: ${escapeHtml(r.errorReason)}` : "OK"}
+          </td>
+        </tr>
+      `).join("") : '<tr><td colspan="5" style="text-align:center; padding:24px; color:var(--text-dim);">No matching recipients</td></tr>';
+
+      const dispatchBtn = document.getElementById("detailDispatchBtn");
+      dispatchBtn.disabled = !(s.queued > 0 && c.status !== "blocked");
+      dispatchBtn.textContent = c.mode === "live" ? "▶ Dispatch LIVE" : "▶ Dispatch (Dry-Run Safe)";
+    }
+
+    async function dispatchCampaign(id) {
+      try {
+        const res = await apiFetch(`/campaigns/${encodeURIComponent(id)}/dispatch`, {
+          method: "POST",
+          body: JSON.stringify({})
+        });
+        const json = await res.json();
+        if (!res.ok || !json.success) throw new Error(json.message || json.error || "Dispatch failed");
+        toast(`Dispatched ${json.dispatchedCount} (${json.mode}) • Failed ${json.failedCount}`, "success");
+        await loadAll();
+        if (activeDetailCampaign && activeDetailCampaign.id === id) {
+          activeDetailCampaign = json.campaign;
+          renderDetail();
+        }
+      } catch (err) {
+        toast(err.message, "error");
+      }
+    }
+
+    async function downloadReport(id, format) {
+      try {
+        const res = await apiFetch(`/campaigns/${encodeURIComponent(id)}/export?format=${format}`);
+        if (!res.ok) throw new Error("Export failed");
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `${id}-delivery-report.${format}`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+        toast(`Downloaded ${format.toUpperCase()} delivery report`, "success");
+      } catch (err) {
+        toast(err.message, "error");
+      }
+    }
+
+    async function loadSample() {
+      try {
+        const res = await apiFetch("/demo/seed", { method: "POST" });
+        const json = await res.json();
+        if (!res.ok || !json.success) throw new Error(json.error || "Failed to load sample");
+        toast("Loaded safe DRY-RUN sample campaign with simulated webhook updates", "success");
+        await loadAll();
+      } catch (err) {
+        toast(err.message, "error");
+      }
+    }
+
+    async function removeSuppression(phone) {
+      try {
+        const res = await apiFetch(`/suppression/${encodeURIComponent(phone)}`, { method: "DELETE" });
+        const json = await res.json();
+        if (!json.success) throw new Error("Remove failed");
+        toast(`Removed ${phone} from suppression`, "success");
+        await loadAll();
+      } catch (err) {
+        toast(err.message, "error");
+      }
+    }
+
+    // Wire events
+    document.getElementById("btnNewCampaign").addEventListener("click", openCreator);
+    document.getElementById("btnRefresh").addEventListener("click", loadAll);
+    document.getElementById("btnAuth").addEventListener("click", openAuth);
+    document.getElementById("btnLoadSample").addEventListener("click", loadSample);
+    document.getElementById("btnPreflight").addEventListener("click", runPreflight);
+    document.getElementById("btnCreateCampaign").addEventListener("click", createCampaign);
+    document.getElementById("detailSearch").addEventListener("input", renderDetail);
+    document.getElementById("detailStatusFilter").addEventListener("change", renderDetail);
+    document.getElementById("detailExportCsv").addEventListener("click", () => activeDetailCampaign && downloadReport(activeDetailCampaign.id, "csv"));
+    document.getElementById("detailExportJson").addEventListener("click", () => activeDetailCampaign && downloadReport(activeDetailCampaign.id, "json"));
+    document.getElementById("detailDispatchBtn").addEventListener("click", () => activeDetailCampaign && dispatchCampaign(activeDetailCampaign.id));
+    document.getElementById("detailDeleteBtn").addEventListener("click", async () => {
+      if (!activeDetailCampaign) return;
+      try {
+        const res = await apiFetch(`/campaigns/${encodeURIComponent(activeDetailCampaign.id)}`, { method: "DELETE" });
+        const json = await res.json();
+        if (!res.ok || !json.success) throw new Error(json.error || "Delete failed");
+        toast("Campaign deleted", "success");
+        closeDetail();
+        await loadAll();
+      } catch (err) {
+        toast(err.message, "error");
+      }
+    });
+
+    document.getElementById("btnSaveToken").addEventListener("click", async () => {
+      setToken(document.getElementById("authTokenInput").value.trim());
+      closeAuth();
+      await loadAll();
+    });
+    document.getElementById("btnClearToken").addEventListener("click", () => {
+      setToken("");
+      document.getElementById("authTokenInput").value = "";
+      toast("Access token cleared", "info");
+    });
+
+    document.getElementById("btnTopup").addEventListener("click", async () => {
+      const amountInr = Number(document.getElementById("topupAmount").value);
+      const note = document.getElementById("topupNote").value.trim() || "Manual prepaid credit top-up";
+      try {
+        const res = await apiFetch("/wallet/topup", {
+          method: "POST",
+          body: JSON.stringify({ amountInr, note })
+        });
+        const json = await res.json();
+        if (!res.ok || !json.success) throw new Error(json.error || "Top-up failed");
+        document.getElementById("topupAmount").value = "";
+        document.getElementById("topupNote").value = "";
+        toast(`Added ${fmtInr(amountInr)} credits`, "success");
+        await loadAll();
+      } catch (err) {
+        toast(err.message, "error");
+      }
+    });
+
+    document.getElementById("btnAddSuppress").addEventListener("click", async () => {
+      const phones = document.getElementById("suppressPhones").value.trim();
+      const reason = document.getElementById("suppressReason").value.trim() || "STOP_OPT_OUT";
+      try {
+        const res = await apiFetch("/suppression", {
+          method: "POST",
+          body: JSON.stringify({ phones, reason })
+        });
+        const json = await res.json();
+        if (!res.ok || !json.success) throw new Error(json.error || "Suppression failed");
+        document.getElementById("suppressPhones").value = "";
+        toast(`Added ${json.added.length} opted-out number(s)`, "success");
+        await loadAll();
+      } catch (err) {
+        toast(err.message, "error");
+      }
+    });
+
+    // Tabs
+    document.querySelectorAll(".tab-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        const tab = btn.dataset.tab;
+        ["campaigns", "wallet", "suppression"].forEach((t) => {
+          document.getElementById("tab-" + t).classList.toggle("hidden", t !== tab);
+        });
+      });
+    });
+
+    // Drag & Drop CSV upload
+    const dropzone = document.getElementById("csvDropzone");
+    const fileInput = document.getElementById("csvFileInput");
+    dropzone.addEventListener("click", () => fileInput.click());
+    dropzone.addEventListener("dragover", (e) => { e.preventDefault(); dropzone.classList.add("dragover"); });
+    dropzone.addEventListener("dragleave", () => dropzone.classList.remove("dragover"));
+    dropzone.addEventListener("drop", (e) => {
+      e.preventDefault();
+      dropzone.classList.remove("dragover");
+      const file = e.dataTransfer.files[0];
+      if (file) readCsvFile(file);
+    });
+    fileInput.addEventListener("change", () => {
+      if (fileInput.files[0]) readCsvFile(fileInput.files[0]);
+    });
+    function readCsvFile(file) {
+      const reader = new FileReader();
+      reader.onload = () => {
+        document.getElementById("cRecipients").value = String(reader.result || "");
+        toast(`Loaded ${file.name}`, "success");
+      };
+      reader.readAsText(file);
+    }
+
+    // Boot
+    loadAll();
+  </script>
+</body>
+</html>

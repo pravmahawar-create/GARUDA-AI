@@ -237,31 +237,156 @@ class ConfluenceScorer {
       bearScore += 8;
     }
 
-    // Factor 6: ADX Trend Strength & Anti-Chop Guard (Hard Veto if ADX < 22)
-    const adx = currentCandle.adx;
-    const isChop = (adx != null && adx < 22) || currentCandle.adxCanTrade === false;
-    if (isChop) {
-      bullScore = 0;
-      bearScore = 0;
-      bullFactors.push(`HARD VETO: Market in Consolidation Chop (ADX: ${adx ?? 'WARMUP'} < 22) — Entry Forbidden`);
-      bearFactors.push(`HARD VETO: Market in Consolidation Chop (ADX: ${adx ?? 'WARMUP'} < 22) — Entry Forbidden`);
-    } else if (adx != null && adx >= 25) {
-      bullScore += 15;
-      bearScore += 15;
-      bullFactors.push(`Strong Directional Trend (ADX: ${adx} ≥ 25)`);
-      bearFactors.push(`Strong Directional Trend (ADX: ${adx} ≥ 25)`);
-    }
-
-    // Deduct penalty if overextended, weak wick, or opposing Nifty tide
+    // Deduct penalty if overextended or weak wick (symmetric with bullish pass, before ADX bonus)
     if (isOverExtended) {
       bearScore -= 20;
     }
     if (!isStrongBearCandle && bearScore > 0) {
       bearScore -= 10;
     }
-    // Hard Institutional Tape Defense: Never fight the primary benchmark tide
-    if (niftyTrend === 'BEARISH') {
-      bullScore = 0; // Strictly zero buy signals in a falling tide
+
+    // ==========================================
+    // 2B. MEAN-REVERSION / REVERSAL SCALP PASS (15-50 pt Bounces & Rejections)
+    // ==========================================
+    const prevRsi = prevCandle.rsi;
+    const lowerWickRatio = candleRange > 0 ? ((Math.min(open, close) - low) / candleRange) : 0;
+    const upperWickRatio = candleRange > 0 ? ((high - Math.max(open, close)) / candleRange) : 0;
+    const nearBullSupport = Boolean(
+      (ema21 && low <= ema21 * 1.002 && close >= ema21 * 0.998) ||
+      (vwap && low <= vwap * 1.002 && close >= vwap * 0.998) ||
+      (currentCandle.supertrend && low <= currentCandle.supertrend * 1.0025 && close >= currentCandle.supertrend * 0.998)
+    );
+    const nearBearResistance = Boolean(
+      (ema21 && high >= ema21 * 0.998 && close <= ema21 * 1.002) ||
+      (vwap && high >= vwap * 0.998 && close <= vwap * 1.002) ||
+      (currentCandle.supertrend && high >= currentCandle.supertrend * 0.9975 && close <= currentCandle.supertrend * 1.002)
+    );
+
+    const isBullReversal = rsi != null && rsi >= 25 && rsi <= 42 && close > open && (
+      (prevRsi != null && prevRsi < 35 && rsi > prevRsi) ||
+      (rsi <= 35 && (isStrongBullCandle || lowerWickRatio >= 0.35)) ||
+      (rsi <= 40 && nearBullSupport && isStrongBullCandle)
+    );
+
+    const isBearReversal = rsi != null && rsi >= 58 && rsi <= 75 && close < open && (
+      (prevRsi != null && prevRsi > 65 && rsi < prevRsi) ||
+      (rsi >= 65 && (isStrongBearCandle || upperWickRatio >= 0.35)) ||
+      (rsi >= 60 && nearBearResistance && isStrongBearCandle)
+    );
+
+    let bullReversalScore = 0;
+    const bullReversalFactors = [];
+    if (isBullReversal) {
+      bullReversalScore += 38;
+      bullReversalFactors.push(`Oversold Mean-Reversion Bounce (RSI ${rsi} turning up)`);
+      if (nearBullSupport) {
+        bullReversalScore += 18;
+        bullReversalFactors.push('Bounce from Key Support (EMA21 / VWAP / SuperTrend)');
+      }
+      if (isStrongBullCandle || lowerWickRatio >= 0.35) {
+        bullReversalScore += 15;
+        bullReversalFactors.push('Bullish Reversal Candle / Lower Rejection Wick');
+      }
+      if (volumeRatio >= 1.15) {
+        bullReversalScore += 15;
+        bullReversalFactors.push(`Reversal Volume Confirmation (${volumeRatio}x avg)`);
+      } else if (volumeRatio >= 0.9) {
+        bullReversalScore += 8;
+        bullReversalFactors.push(`Steady Reversal Participation (${volumeRatio}x avg)`);
+      }
+    }
+
+    let bearReversalScore = 0;
+    const bearReversalFactors = [];
+    if (isBearReversal) {
+      bearReversalScore += 38;
+      bearReversalFactors.push(`Overbought Mean-Reversion Rejection (RSI ${rsi} turning down)`);
+      if (nearBearResistance) {
+        bearReversalScore += 18;
+        bearReversalFactors.push('Rejection from Key Resistance (EMA21 / VWAP / SuperTrend)');
+      }
+      if (isStrongBearCandle || upperWickRatio >= 0.35) {
+        bearReversalScore += 15;
+        bearReversalFactors.push('Bearish Rejection Candle / Upper Wick');
+      }
+      if (volumeRatio >= 1.15) {
+        bearReversalScore += 15;
+        bearReversalFactors.push(`Breakdown Volume Confirmation (${volumeRatio}x avg)`);
+      } else if (volumeRatio >= 0.9) {
+        bearReversalScore += 8;
+        bearReversalFactors.push(`Steady Selling Participation (${volumeRatio}x avg)`);
+      }
+    }
+
+    // Factor 6: ADX Trend Strength & Mean-Reversion Co-existence
+    const adx = currentCandle.adx;
+    const minAdx = options.minAdx !== undefined ? Number(options.minAdx) : 18;
+    const allowMeanReversion = options.allowMeanReversion !== undefined ? Boolean(options.allowMeanReversion) : true;
+    const isLowAdxChop = (adx != null && adx < minAdx);
+    if (isLowAdxChop && (!allowMeanReversion || (!isBullReversal && !isBearReversal))) {
+      bullScore = 0;
+      bearScore = 0;
+      bullFactors.push(`CHOP GUARD: Low Directional Strength (ADX: ${adx} < ${minAdx})`);
+      bearFactors.push(`CHOP GUARD: Low Directional Strength (ADX: ${adx} < ${minAdx})`);
+    } else {
+      if (isLowAdxChop) {
+        // Trend momentum paused in chop, allow mean-reversion reversal scalps
+        bullScore = 0;
+        bearScore = 0;
+      } else if (adx != null && adx >= 25) {
+        if (bullScore > 0) {
+          bullScore += 15;
+          bullFactors.push(`Strong Directional Trend (ADX: ${adx} ≥ 25)`);
+        }
+        if (bearScore > 0) {
+          bearScore += 15;
+          bearFactors.push(`Strong Directional Trend (ADX: ${adx} ≥ 25)`);
+        }
+      } else if (adx != null && adx >= minAdx) {
+        if (bullScore > 0) {
+          bullScore += 8;
+          bullFactors.push(`Intraday Trend Momentum Active (ADX: ${adx} ≥ ${minAdx})`);
+        }
+        if (bearScore > 0) {
+          bearScore += 8;
+          bearFactors.push(`Intraday Trend Momentum Active (ADX: ${adx} ≥ ${minAdx})`);
+        }
+      }
+    }
+
+    // Benchmark tide adjustment (weighted instead of hard zeroing so two-way scalps survive)
+    if (niftyTrend === 'BEARISH' && bullScore > 0) {
+      bullScore -= 10;
+      bullFactors.push('Counter-Trend Caution: Benchmark EMA9 < EMA21 (-10 Pts)');
+    } else if (niftyTrend === 'BULLISH' && bearScore > 0) {
+      bearScore -= 10;
+      bearFactors.push('Counter-Trend Caution: Benchmark EMA9 > EMA21 (-10 Pts)');
+    }
+
+    // Merge Trend Momentum vs Mean-Reversion Scalp on each side
+    let bullSetupType = 'TREND_MOMENTUM';
+    if (allowMeanReversion && bullReversalScore > bullScore) {
+      bullScore = bullReversalScore;
+      bullFactors.length = 0;
+      bullFactors.push(...bullReversalFactors);
+      bullSetupType = 'MEAN_REVERSION_SCALP';
+    }
+    let bearSetupType = 'TREND_MOMENTUM';
+    if (allowMeanReversion && bearReversalScore > bearScore) {
+      bearScore = bearReversalScore;
+      bearFactors.length = 0;
+      bearFactors.push(...bearReversalFactors);
+      bearSetupType = 'MEAN_REVERSION_SCALP';
+    }
+
+    // Factor 6B: RSI Exhaustion Veto (Never chase extreme overbought Calls or extreme oversold Puts)
+    if (rsi != null && rsi > 75) {
+      bullScore = 0;
+      bullFactors.push(`HARD VETO: RSI Overbought Exhaustion (RSI ${rsi} > 75) — Call Chase Blocked`);
+    }
+    if (rsi != null && rsi < 25) {
+      bearScore = 0;
+      bearFactors.push(`HARD VETO: RSI Oversold Exhaustion (RSI ${rsi} < 25) — Put Chase Blocked`);
     }
     // Factor 7: Big-3 Heavyweights Confluence (Reliance, HDFC Bank, ICICI Bank)
     if (options.heavyweights && Array.isArray(options.heavyweights) && options.heavyweights.length > 0) {
@@ -283,84 +408,117 @@ class ConfluenceScorer {
         if (isHwBear) bearHeavyweightCount++;
       }
 
-      if (bullHeavyweightCount >= 2) {
+      if (bullHeavyweightCount >= 2 && bullScore > 0) {
+        bullScore += 8;
         bullFactors.push(`Big-3 Heavyweights Confirmation (${bullHeavyweightCount}/3 Green Institutional Support)`);
-      } else if (bearHeavyweightCount >= 2) {
-        bullScore = 0; // VETO: Never buy Call if 2 of top 3 heavyweights are falling!
-        bullFactors.push(`Heavyweights Divergence (${bearHeavyweightCount}/3 Red Dragging Down) — Trap Filtered`);
+      } else if (bearHeavyweightCount >= 2 && bullScore > 0) {
+        bullScore -= 10;
+        bullFactors.push(`Heavyweights Divergence (${bearHeavyweightCount}/3 Red Dragging Down) (-10 Pts)`);
       }
 
-      if (bearHeavyweightCount >= 2) {
+      if (bearHeavyweightCount >= 2 && bearScore > 0) {
+        bearScore += 8;
         bearFactors.push(`Big-3 Heavyweights Breakdown Confirmation (${bearHeavyweightCount}/3 Red Dragging Down)`);
-      } else if (bullHeavyweightCount >= 2) {
-        bearScore = 0; // VETO: Never buy Put if 2 of top 3 heavyweights are rising!
-        bearFactors.push(`Heavyweights Divergence (${bullHeavyweightCount}/3 Green Supporting) — Short Trap Filtered`);
+      } else if (bullHeavyweightCount >= 2 && bearScore > 0) {
+        bearScore -= 10;
+        bearFactors.push(`Heavyweights Divergence (${bullHeavyweightCount}/3 Green Supporting) (-10 Pts)`);
       }
     }
 
-    // Factor 8: Multi-Timeframe Fractal Matrix Gate (15m Macro Alignment)
+    // Factor 8: Multi-Timeframe Fractal Matrix Adjustment (15m Macro Alignment)
     if (options.macro15m) {
       const macro = options.macro15m.macroTrend;
       if (macro === 'BULLISH') {
-        bullScore += 15;
-        bullFactors.push('Multi-Timeframe Fractal Alignment: 15m Macro Trend is Strongly Bullish (+15 Pts)');
-        bearScore = 0; // VETO: Never short against 15m Bullish Tide!
-        bearFactors.push('VETO: 15m Macro Trend is Bullish — Counter-trend Put Short Blocked');
+        if (bullScore > 0) {
+          bullScore += 10;
+          bullFactors.push('Multi-Timeframe Alignment: 15m Macro Trend is Bullish (+10 Pts)');
+        }
+        if (bearScore > 0) {
+          bearScore -= 10;
+          bearFactors.push('Counter-Trend 15m Macro Bullish (-10 Pts)');
+        }
       } else if (macro === 'BEARISH') {
-        bearScore += 15;
-        bearFactors.push('Multi-Timeframe Fractal Alignment: 15m Macro Trend is Strongly Bearish (+15 Pts)');
-        bullScore = 0; // VETO: Never buy call against 15m Bearish Tide!
-        bullFactors.push('VETO: 15m Macro Trend is Bearish — Counter-trend Call Buy Blocked');
+        if (bearScore > 0) {
+          bearScore += 10;
+          bearFactors.push('Multi-Timeframe Alignment: 15m Macro Trend is Bearish (+10 Pts)');
+        }
+        if (bullScore > 0) {
+          bullScore -= 10;
+          bullFactors.push('Counter-Trend 15m Macro Bearish (-10 Pts)');
+        }
       }
     }
 
-    // Factor 9: Market Breadth Advance/Decline Gate
+    // Factor 9: Market Breadth Advance/Decline Adjustment
     if (options.marketBreadth) {
       const breadth = options.marketBreadth.breadth;
       if (breadth === 'STRONG_BULLISH') {
-        bullScore += 10;
-        bullFactors.push(`Broad Institutional Participation: ${options.marketBreadth.advancePercent}% Constituents Green`);
-        bearScore = 0; // VETO: Do not short against broad market buying tide
+        if (bullScore > 0) {
+          bullScore += 10;
+          bullFactors.push(`Broad Institutional Participation: ${options.marketBreadth.advancePercent}% Constituents Green (+10 Pts)`);
+        }
+        if (bearScore > 0) {
+          bearScore -= 10;
+          bearFactors.push(`Counter-Breadth Penalty: ${options.marketBreadth.advancePercent}% Constituents Green (-10 Pts)`);
+        }
       } else if (breadth === 'STRONG_BEARISH') {
-        bearScore += 10;
-        bearFactors.push(`Broad Institutional Selling: ${100 - options.marketBreadth.advancePercent}% Constituents Red`);
-        bullScore = 0; // VETO: Do not buy calls when entire market is dumping
+        if (bearScore > 0) {
+          bearScore += 10;
+          bearFactors.push(`Broad Institutional Selling: ${100 - options.marketBreadth.advancePercent}% Constituents Red (+10 Pts)`);
+        }
+        if (bullScore > 0) {
+          bullScore -= 10;
+          bullFactors.push(`Counter-Breadth Penalty: ${100 - options.marketBreadth.advancePercent}% Constituents Red (-10 Pts)`);
+        }
       }
     }
 
-    // Factor 10: Option Chain PCR & Gamma Squeeze Gate
+    // Factor 10: Option Chain PCR & Gamma Squeeze Adjustment
     if (options.optionChain) {
       const oc = options.optionChain;
-      if (oc.gammaSqueezeRisk) {
+      if (oc.gammaSqueezeRisk && bullScore > 0) {
         bullScore += 15;
         bullFactors.push(`Gamma Squeeze Imminent: Spot crossing Call Wall (₹${oc.callResistanceWall}) — Call Writers Trapped`);
       }
       if (oc.pcr < 0.65) {
-        // Extreme Oversold -> Veto fresh Put buying (Short Trap)
-        bearScore = 0;
-        bearFactors.push(`VETO: Extreme Oversold PCR (${oc.pcr}) — Short covering bounce trap filtered`);
-        bullScore += 10;
-        bullFactors.push(`Oversold Contrarian Tail: PCR (${oc.pcr}) ripe for mean-reversion bounce`);
+        if (bearScore > 0) {
+          bearScore -= 10;
+          bearFactors.push(`Oversold PCR Caution (${oc.pcr}) (-10 Pts)`);
+        }
+        if (bullScore > 0) {
+          bullScore += 10;
+          bullFactors.push(`Oversold Contrarian Tail: PCR (${oc.pcr}) ripe for mean-reversion bounce (+10 Pts)`);
+        }
       } else if (oc.pcr > 1.45) {
-        // Extreme Overbought -> Veto fresh Call buying (Long Trap)
-        bullScore = 0;
-        bullFactors.push(`VETO: Extreme Overbought PCR (${oc.pcr}) — Retail Long Trap filtered at top`);
-        bearScore += 10;
-        bearFactors.push(`Overbought Fatigue: PCR (${oc.pcr}) ripe for profit-taking pullback`);
+        if (bullScore > 0) {
+          bullScore -= 10;
+          bullFactors.push(`Overbought PCR Caution (${oc.pcr}) (-10 Pts)`);
+        }
+        if (bearScore > 0) {
+          bearScore += 10;
+          bearFactors.push(`Overbought Fatigue: PCR (${oc.pcr}) ripe for profit-taking pullback (+10 Pts)`);
+        }
       }
     }
 
-    // Determine winning side
+    // Determine winning side (capped 0..100)
     const isBull = bullScore >= bearScore;
-    const finalScore = Math.max(0, isBull ? bullScore : bearScore);
+    const finalScore = Math.min(100, Math.max(0, isBull ? bullScore : bearScore));
     const direction = isBull ? 'BULLISH' : 'BEARISH';
     const action = isBull ? 'BUY' : 'SELL';
+    const setupType = isBull ? bullSetupType : bearSetupType;
+    const expectedHoldMinutes = setupType === 'MEAN_REVERSION_SCALP' ? '10–20 min' : '15–25 min';
     const factors = isBull ? bullFactors : bearFactors;
 
-    const isQualified = finalScore >= this.minConfidenceThreshold;
+    const isQualified = finalScore >= this.minConfidenceThreshold && (
+      !options.requireMacroAligned ||
+      !options.macro15m ||
+      (direction === 'BULLISH' && options.macro15m.macroTrend === 'BULLISH') ||
+      (direction === 'BEARISH' && options.macro15m.macroTrend === 'BEARISH')
+    );
 
     // Dynamic Risk & Targets with Volatility Breathing Room & Quick Breakeven Lock
-    const effectiveAtr = atr || (close * 0.006);
+    const effectiveAtr = atr || (close * 0.002);
     const recentLows = history.slice(-4).map(c => c.low);
     const recentHighs = history.slice(-4).map(c => c.high);
     const swingLow = Math.min(...recentLows);
@@ -370,8 +528,8 @@ class ConfluenceScorer {
     if (isBull) {
       stopLoss = Number((swingLow - (effectiveAtr * 0.35)).toFixed(2));
       riskAmount = Number((close - stopLoss).toFixed(2));
-      // Guard against abnormal risk
-      if (riskAmount < close * 0.003 || riskAmount > close * 0.035) {
+      // Guard against abnormal risk (0.07% floor for 3m/5m intraday scalps up to 2.5% cap)
+      if (riskAmount < close * 0.0007 || riskAmount > close * 0.025) {
         return { isQualified: false, score: 0, reason: 'Risk amount outside safe parameters' };
       }
       target1 = Number((close + riskAmount * 0.9).toFixed(2)); // Quick 1:1 Partial Profit & Breakeven Lock
@@ -379,7 +537,7 @@ class ConfluenceScorer {
     } else {
       stopLoss = Number((swingHigh + (effectiveAtr * 0.35)).toFixed(2));
       riskAmount = Number((stopLoss - close).toFixed(2));
-      if (riskAmount < close * 0.003 || riskAmount > close * 0.035) {
+      if (riskAmount < close * 0.0007 || riskAmount > close * 0.025) {
         return { isQualified: false, score: 0, reason: 'Risk amount outside safe parameters' };
       }
       target1 = Number((close - riskAmount * 0.9).toFixed(2));
@@ -391,7 +549,10 @@ class ConfluenceScorer {
       score: finalScore,
       direction,
       action,
+      setupType,
+      expectedHoldMinutes,
       time: currentCandle.time,
+      entry: close,
       price: close,
       stopLoss,
       target1,
@@ -400,14 +561,14 @@ class ConfluenceScorer {
       rewardPerShare: Number((riskAmount * 2.0).toFixed(2)),
       riskRewardRatio: '1:2.0',
       factors,
-      romanHindiSummary: this.buildRomanHindiSummary(direction, close, finalScore, factors, stopLoss, target1, target2)
+      romanHindiSummary: this.buildRomanHindiSummary(direction, close, finalScore, factors, stopLoss, target1, target2, expectedHoldMinutes)
     };
   }
 
-  buildRomanHindiSummary(direction, price, score, factors, sl, t1, t2) {
+  buildRomanHindiSummary(direction, price, score, factors, sl, t1, t2, expectedHoldMinutes = '10–25 min') {
     const dirText = direction === 'BULLISH' ? 'Bullish (Kareedna / BUY)' : 'Bearish (Bechna / SELL)';
     return `Ye setup ${score}% strong ${dirText} probability show kar raha hai. ` +
-      `Entry: ₹${price} | Stop-Loss: ₹${sl} | Target 1: ₹${t1} | Target 2: ₹${t2}. ` +
+      `Entry: ₹${price} | Stop-Loss: ₹${sl} | Target 1: ₹${t1} | Target 2: ₹${t2} | Hold Window: ${expectedHoldMinutes}. ` +
       `Kyunki: ${factors.slice(0, 2).join(' aur ')}.`;
   }
 }

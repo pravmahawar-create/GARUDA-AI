@@ -36,10 +36,47 @@ class MarketDataFeed {
   }
 
   /**
-   * Fetch 5-minute candlestick chart from Yahoo Finance API
+   * Resample 1-minute candles into N-minute OHLCV candles (e.g. 3m)
+   */
+  resampleCandles(candles, intervalMinutes = 3) {
+    if (!Array.isArray(candles) || candles.length === 0 || intervalMinutes <= 1) return candles || [];
+    const bucketSec = intervalMinutes * 60;
+    const buckets = new Map();
+
+    for (const c of candles) {
+      const ts = c.timestamp || Math.floor(new Date(c.time).getTime() / 1000);
+      const bucketTs = Math.floor(ts / bucketSec) * bucketSec;
+      const existing = buckets.get(bucketTs);
+      if (!existing) {
+        buckets.set(bucketTs, {
+          time: new Date(bucketTs * 1000),
+          timestamp: bucketTs,
+          open: c.open,
+          high: c.high,
+          low: c.low,
+          close: c.close,
+          volume: c.volume || 0
+        });
+      } else {
+        existing.high = Math.max(existing.high, c.high);
+        existing.low = Math.min(existing.low, c.low);
+        existing.close = c.close;
+        existing.volume += (c.volume || 0);
+      }
+    }
+
+    return Array.from(buckets.values()).sort((a, b) => a.timestamp - b.timestamp);
+  }
+
+  /**
+   * Fetch candlestick chart from Yahoo Finance API (supports 1m, 3m, 5m, 15m, etc.)
    */
   async fetchCandles(symbol, interval = '5m', range = '5d') {
-    const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=${interval}&range=${range}`;
+    const needs3mResample = interval === '3m';
+    const yahooInterval = needs3mResample ? '1m' : interval;
+    const valid1mRanges = new Set(['1d', '2d', '5d', '7d']);
+    const yahooRange = needs3mResample && !valid1mRanges.has(range) ? '5d' : range;
+    const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=${yahooInterval}&range=${yahooRange}`;
     
     try {
       const res = await fetch(url, {
@@ -76,7 +113,7 @@ class MarketDataFeed {
         }
       }
 
-      return candles;
+      return needs3mResample ? this.resampleCandles(candles, 3) : candles;
     } catch (err) {
       console.warn(`[MarketDataFeed] Failed to fetch candles for ${symbol}:`, err.message);
       return [];
@@ -203,30 +240,33 @@ class MarketDataFeed {
 
   /**
    * Calculate Session Volume Weighted Average Price (VWAP)
+   * For zero-volume spot indices (^NSEI, ^NSEBANK), falls back to Session Range-Weighted Average Price (SRWAP).
    */
   calculateVWAP(candles) {
     const vwap = [];
     let cumulativeTPV = 0;
-    let cumulativeVolume = 0;
+    let cumulativeWeight = 0;
     let currentDay = null;
+    const isZeroVolumeSeries = candles.length > 0 && candles.every(c => !c.volume || c.volume === 0);
 
     for (const c of candles) {
-      const candleDay = (c.time instanceof Date ? c.time : new Date(c.time)).toDateString();
+      const candleDay = (c.time instanceof Date ? c.time : new Date(c.time)).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
       if (candleDay !== currentDay) {
-        // Reset VWAP at start of each trading session
+        // Reset VWAP at start of each IST trading session
         currentDay = candleDay;
         cumulativeTPV = 0;
-        cumulativeVolume = 0;
+        cumulativeWeight = 0;
       }
 
       const typicalPrice = (c.high + c.low + c.close) / 3;
-      cumulativeTPV += typicalPrice * c.volume;
-      cumulativeVolume += c.volume;
+      const weight = isZeroVolumeSeries ? Math.max(0.01, c.high - c.low) : (c.volume || 0);
+      cumulativeTPV += typicalPrice * weight;
+      cumulativeWeight += weight;
 
-      if (cumulativeVolume === 0) {
+      if (cumulativeWeight === 0) {
         vwap.push(c.close);
       } else {
-        vwap.push(Number((cumulativeTPV / cumulativeVolume).toFixed(2)));
+        vwap.push(Number((cumulativeTPV / cumulativeWeight).toFixed(2)));
       }
     }
 
@@ -353,7 +393,9 @@ class MarketDataFeed {
     if (candles.length < 50) return [];
 
     const closes = candles.map(c => c.close);
-    const volumes = candles.map(c => c.volume);
+    const volumes = candles.map(c => c.volume || 0);
+    const ranges = candles.map(c => Math.max(0.01, c.high - c.low));
+    const isZeroVolumeSeries = volumes.every(v => v === 0);
 
     const ema9 = this.calculateEMA(closes, 9);
     const ema21 = this.calculateEMA(closes, 21);
@@ -362,6 +404,7 @@ class MarketDataFeed {
     const rsi = this.calculateRSI(closes, 14);
     const { macdLine, signalLine, histogram } = this.calculateMACD(closes, 12, 26, 9);
     const volumeSMA = this.calculateSMA(volumes, 20);
+    const rangeSMA = this.calculateSMA(ranges, 20);
     const vwap = this.calculateVWAP(candles);
     const atr = this.calculateATR(candles, 14);
     const adx = this.calculateADX(candles, 14);
@@ -371,6 +414,9 @@ class MarketDataFeed {
     return candles.map((c, i) => {
       const st = supertrendResults[i] || {};
       const adxObj = adxRegimeResults[i] || {};
+      const computedVolRatio = isZeroVolumeSeries
+        ? (rangeSMA[i] && rangeSMA[i] > 0 ? Number((ranges[i] / rangeSMA[i]).toFixed(2)) : 1.0)
+        : (volumeSMA[i] && volumeSMA[i] > 0 ? Number((c.volume / volumeSMA[i]).toFixed(2)) : 1.0);
 
       return {
         ...c,
@@ -383,7 +429,8 @@ class MarketDataFeed {
         macdSignal: signalLine[i],
         macdHist: histogram[i],
         volumeSMA: volumeSMA[i],
-        volumeRatio: volumeSMA[i] && volumeSMA[i] > 0 ? Number((c.volume / volumeSMA[i]).toFixed(2)) : 1.0,
+        volumeRatio: computedVolRatio,
+        isIndexRangeProxy: isZeroVolumeSeries,
         vwap: vwap[i],
         atr: atr[i],
         adx: adxObj.adx !== undefined && adxObj.adx !== null ? adxObj.adx : adx[i],

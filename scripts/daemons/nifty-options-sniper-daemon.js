@@ -2,18 +2,23 @@
  * 🦅 GARUDA Alpha-Quant: NIFTY 50 Options Sniper Execution Daemon
  * Dedicated to Founder Praveen & Brother.
  * 
- * CORE RULES ("Sniper ₹1,800 Profit Lock Law"):
- * 1. Capital: ₹5,000 (Trade 1 Lot = 25 Qty ATM Option)
+ * CORE RULES (Dynamic Capital & Lot-Size Sniper Engine):
+ * 1. Capital: Dynamic (process.env.SNIPER_CAPITAL || ₹20,000) | Lot Size: Dynamic (process.env.NIFTY_LOT_SIZE || 65)
  * 2. Timeframe: 5-Minute Candle Confirmation (Strictly NO 1m/2m Noise)
- * 3. Execution Hours: 09:45 AM - 11:30 AM IST (Golden Morning Window)
- * 4. Stop Loss: 18 Points (~₹450 Risk per trade)
- * 5. Target 1: +20 Points (+₹500) -> Trail SL to Cost (Zero Risk)
- * 6. Target 2: +36 to +72 Points (+₹900 to +₹1,800)
- * 7. DAILY SNIPER LOCK: Once Daily Profit touches +₹1,500 to +₹1,800 -> HARD LOCK (No more trades).
- * 8. MAX DAILY RISK: 2 Trades Max (Max Loss = ₹900) -> HARD LOCK.
+ * 3. Execution Hours: 09:45 AM - 11:30 AM IST & 01:15 PM - 02:45 PM IST
+ * 4. Stop Loss: Dynamic ATR + VIX + Delta calibrated (~3% max risk per trade)
+ * 5. Target 1: Dynamic R:R 1:1.15 -> Trail SL to Cost (Zero Risk)
+ * 6. Target 2: Dynamic R:R 1:2.10 -> Runner R:R 1:3.80
+ * 7. DAILY SNIPER LOCK: Dynamic 9% daily profit lock -> HARD LOCK (No more trades).
+ * 8. MAX DAILY RISK: 2 Trades Max (6% max daily drawdown) -> HARD LOCK.
  */
 
 try { require('dotenv').config(); } catch (e) {}
+
+const fs = require('fs');
+const path = require('path');
+
+const DEFAULT_LEDGER_PATH = path.join(__dirname, '../../data/garuda-alpha-quant-ledger.json');
 
 const { MarketDataFeed, BENCHMARK_SYMBOL, HEAVYWEIGHT_SYMBOLS } = require('../../src/services/alphaQuant/marketDataFeed');
 const { ConfluenceScorer } = require('../../src/services/alphaQuant/confluenceScorer');
@@ -21,38 +26,108 @@ const { TelegramQuantNotifier } = require('../../src/services/alphaQuant/telegra
 const { OpportunityRadar } = require('../../src/services/alphaQuant/opportunityRadar');
 const { OptionChainRadar } = require('../../src/services/alphaQuant/optionChainRadar');
 const { DerivativesMath } = require('../../src/services/alphaQuant/derivativesMath');
+const { RealMarketDataConnectors } = require('../../src/services/alphaQuant/realMarketDataConnectors');
+const { INTRADAY_AGENT_EXECUTION_CONFIG, isIntradayAgentActive } = require('../../src/services/alphaQuant/copilot/gqCopilotConfig');
+const { MotilalOswalBrokerAdapter } = require('../../src/services/alphaQuant/execution/brokerAdapter');
+const { SafeExecutionEngine } = require('../../src/services/alphaQuant/execution/executionEngine');
+const { fetchMotilalQuote, formatDataSourceLabel, shortSourceTag } = require('../../src/services/alphaQuant/motilalMarketData');
 
 class NiftyOptionsSniperDaemon {
   constructor(options = {}) {
     this.feed = new MarketDataFeed();
-    this.scorer = new ConfluenceScorer({ minConfidenceThreshold: 60 });
+    this.minConfidenceThreshold = options.minConfidenceThreshold || Number(process.env.SNIPER_MIN_CONFIDENCE || INTRADAY_AGENT_EXECUTION_CONFIG.minConfidenceThreshold || 75);
+    this.scorer = new ConfluenceScorer({ minConfidenceThreshold: this.minConfidenceThreshold });
     this.notifier = new TelegramQuantNotifier();
-    this.radar = new OpportunityRadar({ lockedSymbol: options.lockedSymbol });
+    // Broker & Execution Wiring (Live order placement strictly gated by MOTILAL_LIVE_ENABLED=true)
+    const hasMotilalConfig = Boolean(process.env.MOTILAL_API_KEY && process.env.MOTILAL_CLIENT_CODE);
+    this.broker = options.broker !== undefined
+      ? options.broker
+      : (hasMotilalConfig ? new MotilalOswalBrokerAdapter() : null);
+    this.executionEngine = options.executionEngine !== undefined
+      ? options.executionEngine
+      : (this.broker ? new SafeExecutionEngine({ broker: this.broker }) : null);
+    this.motilalLiveEnabled = String(process.env.MOTILAL_LIVE_ENABLED || 'false').toLowerCase() === 'true';
+    this.radar = new OpportunityRadar({ lockedSymbol: options.lockedSymbol, broker: this.broker });
     this.optionRadar = new OptionChainRadar();
-    this.initialCapital = options.initialCapital || 5000;
+    this.connectors = new RealMarketDataConnectors();
+    this.timeframe = options.timeframe || process.env.SNIPER_TIMEFRAME || '5m'; // Supports '3m' and '5m'
+    this.initialCapital = Number(options.initialCapital || process.env.SNIPER_CAPITAL || 20000);
     this.capital = this.initialCapital;
-    this.lotSize = options.lotSize || 25;
-    this.riskPercentPerTrade = options.riskPercentPerTrade || 0.015; // 1.5% max risk
-    this.maxDailyRiskPercent = options.maxDailyRiskPercent || 0.030; // 3.0% max daily drawdown
-    this.targetDailyReturnPercent = options.targetDailyReturnPercent || 0.035; // 3.5% daily profit lock
-    this.maxTradesPerDay = options.maxTradesPerDay || 2;
+    this.lotSize = Number(options.lotSize || process.env.NIFTY_LOT_SIZE || 65); // 2026 NSE NIFTY 50 lot size = 65
+    this.riskPercentPerTrade = options.riskPercentPerTrade || 0.03; // 3% max risk per trade
+    this.maxDailyRiskPercent = options.maxDailyRiskPercent || 0.045; // 4.5% max daily drawdown (₹900 on ₹20,000)
+    this.targetDailyReturnPercent = options.targetDailyReturnPercent || 0.09; // 9% daily profit lock (₹1,800 on ₹20,000)
+    this.maxTradesPerDay = options.maxTradesPerDay || INTRADAY_AGENT_EXECUTION_CONFIG.maxTradesPerDay || 3; // Max 3 high-conviction trades per day
+    // Verified GQ-INTRADAY-002 profitability guards (validated on 60d zero-lookahead 5m data)
+    this.minAdx = options.minAdx !== undefined ? Number(options.minAdx) : 22;
+    this.allowMeanReversion = options.allowMeanReversion !== undefined ? Boolean(options.allowMeanReversion) : false;
+    this.requireMacroAligned = options.requireMacroAligned !== undefined ? Boolean(options.requireMacroAligned) : true;
+    this.cooldownMinutesAfterSl = options.cooldownMinutesAfterSl !== undefined ? Number(options.cooldownMinutesAfterSl) : 30;
 
     // Dynamically calibrated to capital
     this.dailyTarget = Math.round(this.capital * this.targetDailyReturnPercent);
     this.maxDailyLoss = Math.round(this.capital * this.maxDailyRiskPercent);
 
     // Daily Session State
+    this.dateIst = NiftyOptionsSniperDaemon.getIstDateString();
     this.tradesToday = 0;
     this.dailyPnl = 0;
     this.isLockedToday = false;
     this.lockReason = '';
     this.currentPosition = null;
+    this.lastExitMinute = null;
+    this.lastExitWasSl = false;
+    this.closedTrades = [];
+    this.ledgerStats = {
+      totalTrades: 0,
+      wins: 0,
+      losses: 0,
+      totalPnl: 0
+    };
+
+    // Persistent Ledger Configuration
+    this.ledgerPath = options.ledgerPath !== undefined ? options.ledgerPath : DEFAULT_LEDGER_PATH;
+    this.restoreLedger = Boolean(options.restoreLedger || options.liveMode);
+    this.persistLedger = options.persistLedger !== undefined
+      ? Boolean(options.persistLedger)
+      : Boolean(options.ledgerPath || options.restoreLedger || options.liveMode);
+    this._ledgerHydrated = false;
+
+    if (this.restoreLedger && this.ledgerPath) {
+      this.loadLedgerState();
+    }
+  }
+
+  async verifyMotilalBrokerQuote(symbol = { exchange: 'NSE', token: '11536' }) {
+    if (!this.broker) {
+      return { connected: false, reason: 'MOTILAL_NOT_CONFIGURED' };
+    }
+    try {
+      if (typeof this.broker.ensureAuthenticated === 'function') {
+        const auth = await this.broker.ensureAuthenticated();
+        if (!auth.authenticated) {
+          return { connected: false, reason: auth.reason || 'AUTH_FAILED' };
+        }
+      }
+      const quote = await this.broker.getQuote(symbol);
+      return {
+        connected: true,
+        mode: this.broker.mode || 'MOTILAL_MOAPI',
+        liveOrdersEnabled: this.motilalLiveEnabled,
+        quote
+      };
+    } catch (err) {
+      return { connected: false, reason: err.message };
+    }
   }
 
   /**
    * Evaluates setup on a fresh 5-minute candle
    */
   evaluateCandle(currentCandle, history, heavyweights = [], context = {}) {
+    if (!isIntradayAgentActive()) {
+      return { action: 'LOCKED', reason: 'GQ_INTRADAY_AGENTS_DISABLED_BY_ENV' };
+    }
     if (this.isLockedToday) {
       return { action: 'LOCKED', reason: this.lockReason };
     }
@@ -80,20 +155,36 @@ class NiftyOptionsSniperDaemon {
     }
 
     if (this.tradesToday >= this.maxTradesPerDay) {
-      this.lockSession('MAX_TRADES_EXHAUSTED (2 Trades Completed)');
+      this.lockSession(`MAX_TRADES_EXHAUSTED (${this.maxTradesPerDay} High-Conviction Trades Completed)`);
       return { action: 'LOCKED', reason: this.lockReason };
+    }
+
+    if (
+      this.cooldownMinutesAfterSl > 0 &&
+      this.lastExitWasSl &&
+      this.lastExitMinute != null &&
+      (totalMinutesIST - this.lastExitMinute) >= 0 &&
+      (totalMinutesIST - this.lastExitMinute) < this.cooldownMinutesAfterSl
+    ) {
+      return {
+        action: 'COOLDOWN_AFTER_SL',
+        remainingMinutes: this.cooldownMinutesAfterSl - (totalMinutesIST - this.lastExitMinute)
+      };
     }
 
     // 2. Evaluate Full Multi-Factor Institutional Confluence
     const signal = this.scorer.evaluateSetup(currentCandle, history, currentCandle, {
       is24x7: false,
+      minAdx: this.minAdx,
+      allowMeanReversion: this.allowMeanReversion,
+      requireMacroAligned: this.requireMacroAligned,
       heavyweights,
       macro15m: context.macro15m,
       marketBreadth: context.marketBreadth,
       optionChain: context.optionChain
     });
 
-    if (signal.isQualified && signal.score >= 60) {
+    if (signal.isQualified && signal.score >= this.minConfidenceThreshold) {
       // Dynamic DTE, Option Pricing & Greeks Engine (Zero Hardcoded Numbers)
       const tYears = DerivativesMath.calculateDaysToWeeklyExpiry(currentCandle.time);
       const vixVal = context.vixData?.vix || 14.5;
@@ -103,7 +194,9 @@ class NiftyOptionsSniperDaemon {
       const optionType = signal.action === 'BUY' ? 'CE' : 'PE';
       const actionName = signal.action === 'BUY' ? 'CALL (CE)' : 'PUT (PE)';
 
-      const liveOptionPrice = DerivativesMath.blackScholesPrice(currentCandle.close, atmStrike, tYears, ivDecimal, 0.065, optionType);
+      const theoreticalOptionPrice = DerivativesMath.blackScholesPrice(currentCandle.close, atmStrike, tYears, ivDecimal, 0.065, optionType);
+      const hasLiveOptionLtp = Number.isFinite(context.liveOptionLtp) && context.liveOptionLtp > 0;
+      const liveOptionPrice = hasLiveOptionLtp ? Number(context.liveOptionLtp.toFixed(2)) : theoreticalOptionPrice;
       const greeks = DerivativesMath.calculateGreeks(currentCandle.close, atmStrike, tYears, ivDecimal, 0.065, optionType);
       const rr = DerivativesMath.calculateDynamicRiskReward(currentCandle.close, currentCandle.atr, greeks.delta, vixVal);
       const sizing = DerivativesMath.calculateDynamicCapitalSizing(this.capital, rr.optionSlPoints, liveOptionPrice, {
@@ -116,6 +209,11 @@ class NiftyOptionsSniperDaemon {
       this.dailyTarget = sizing.dailyProfitLockInr;
       this.maxDailyLoss = sizing.maxDailyLossInr;
       const thetaTimeoutMinutes = DerivativesMath.calculateDynamicThetaTimerMinutes(tYears);
+      const timingPlan = NiftyOptionsSniperDaemon.buildEntryTimingPlan(currentCandle.time, thetaTimeoutMinutes);
+      const spotSlDistance = rr.spotSlDistance;
+      const spotTarget1 = Number((signal.action === 'BUY' ? currentCandle.close + (spotSlDistance * 1.15) : currentCandle.close - (spotSlDistance * 1.15)).toFixed(2));
+      const spotTarget2 = Number((signal.action === 'BUY' ? currentCandle.close + (spotSlDistance * 2.10) : currentCandle.close - (spotSlDistance * 2.10)).toFixed(2));
+      const spotStopLoss = Number((signal.action === 'BUY' ? currentCandle.close - spotSlDistance : currentCandle.close + spotSlDistance).toFixed(2));
 
       this.currentPosition = {
         entryTime: timeStr,
@@ -124,8 +222,13 @@ class NiftyOptionsSniperDaemon {
         contract: `NIFTY ${atmStrike} ${optionType}`,
         strike: atmStrike,
         niftySpotEntry: currentCandle.close,
+        spotStopLoss,
+        spotTarget1,
+        spotTarget2,
         entryPremium: liveOptionPrice,
-        stopLossPremium: Number((liveOptionPrice - rr.optionSlPoints).toFixed(2)),
+        isLiveOptionPrice: hasLiveOptionLtp,
+        optionPriceSource: hasLiveOptionLtp ? (context.optionPriceSource || 'BROKER_LIVE_FEED') : 'BLACK_SCHOLES_THEORETICAL',
+        stopLossPremium: Number(Math.max(1, liveOptionPrice - rr.optionSlPoints).toFixed(2)),
         target1Premium: Number((liveOptionPrice + rr.optionTarget1Points).toFixed(2)),
         target2Premium: Number((liveOptionPrice + rr.optionTarget2Points).toFixed(2)),
         monsterTargetPremium: Number((liveOptionPrice + rr.optionMonsterPoints).toFixed(2)),
@@ -134,12 +237,15 @@ class NiftyOptionsSniperDaemon {
         lockedProfit: 0,
         monsterRiderActive: false,
         score: signal.score,
+        setupType: signal.setupType || 'TREND_MOMENTUM',
+        expectedHoldMinutes: signal.expectedHoldMinutes || '10–25 min',
         factors: signal.factors,
         delta: greeks.delta,
         thetaDaily: greeks.thetaDaily,
         thetaTimeoutMinutes,
-        lots: sizing.calculatedLots,
-        quantity: sizing.allocatedQuantity,
+        timingPlan,
+        lots: Math.max(1, sizing.calculatedLots),
+        quantity: Math.max(this.lotSize, sizing.allocatedQuantity),
         rrInfo: rr,
         sizingInfo: sizing,
         vixData: context.vixData,
@@ -148,6 +254,7 @@ class NiftyOptionsSniperDaemon {
       };
 
       this.tradesToday++;
+      this.saveLedgerState();
 
       return {
         action: 'ENTRY_TRIGGERED',
@@ -206,6 +313,7 @@ class NiftyOptionsSniperDaemon {
         const tgtPts = this.currentPosition.target2Premium - this.currentPosition.entryPremium;
         this.currentPosition.lockedProfit = Math.round(tgtPts * 0.85 * qty);
         this.currentPosition.stopLossPremium = Number((this.currentPosition.entryPremium + (tgtPts * 0.85)).toFixed(2));
+        this.saveLedgerState();
       } else {
         isClosed = true;
         exitReason = `TARGET_2_HIT (+₹${Math.round((this.currentPosition.target2Premium - this.currentPosition.entryPremium) * qty)})`;
@@ -219,12 +327,14 @@ class NiftyOptionsSniperDaemon {
       const lockPts = Number((this.currentPosition.rrInfo.optionTarget1Points * 0.60).toFixed(2));
       this.currentPosition.lockedProfit = Math.round(lockPts * qty);
       this.currentPosition.stopLossPremium = Number((this.currentPosition.entryPremium + lockPts).toFixed(2));
+      this.saveLedgerState();
     }
     // 5. Dynamic Profit Ratchet Stage 1: Gain touches Target 1 -> Lock SL at Cost + Buffer (Zero Risk)
     else if (estHigh >= this.currentPosition.target1Premium && this.currentPosition.ratchetStage < 1) {
       this.currentPosition.ratchetStage = 1;
       this.currentPosition.isTrailing = true;
       this.currentPosition.stopLossPremium = Number((this.currentPosition.entryPremium + 1.5).toFixed(2));
+      this.saveLedgerState();
     }
     // 6. Dynamic Theta Timer Shield: Scaled to Days-to-Expiry (DTE)
     else if ((totalMinutesIST - this.currentPosition.entryMinute >= (this.currentPosition.thetaTimeoutMinutes || 45)) && !this.currentPosition.isTrailing) {
@@ -246,25 +356,37 @@ class NiftyOptionsSniperDaemon {
       this.capital += netPnl;
 
       const tradeResult = {
+        dateIst: this.dateIst || NiftyOptionsSniperDaemon.getIstDateString(currentCandle?.time || Date.now()),
         contract: this.currentPosition.contract,
         action: this.currentPosition.action,
         entryTime: this.currentPosition.entryTime,
         exitTime: timeStr,
         entryPremium: this.currentPosition.entryPremium,
         exitPremium,
+        quantity: qty,
         pnlPoints,
         netPnl,
-        exitReason
+        exitReason,
+        closedAt: new Date().toISOString()
       };
 
       this.currentPosition = null;
+      this.lastExitMinute = totalMinutesIST;
+      this.lastExitWasSl = exitReason.includes('STOP_LOSS_HIT');
+      this.closedTrades.push(tradeResult);
+      this.ledgerStats.totalTrades += 1;
+      if (netPnl > 0) this.ledgerStats.wins += 1;
+      else if (netPnl < 0) this.ledgerStats.losses += 1;
+      this.ledgerStats.totalPnl = Number((this.ledgerStats.totalPnl + netPnl).toFixed(2));
 
-      // Check Daily Profit Lock Condition (The ₹1,800 Rule)
-      if (this.dailyPnl >= 1500) {
+      // Check Daily Profit Lock Condition
+      if (this.dailyPnl >= this.dailyTarget) {
         this.lockSession(`🎯 TARGET_HIT (+₹${this.dailyPnl} Locked)`);
       } else if (this.dailyPnl <= -this.maxDailyLoss) {
         this.lockSession(`🛑 MAX_LOSS_HIT (-₹${Math.abs(this.dailyPnl)} Protected)`);
       }
+
+      this.saveLedgerState();
 
       return {
         action: 'EXIT_TRIGGERED',
@@ -282,27 +404,270 @@ class NiftyOptionsSniperDaemon {
   lockSession(reason) {
     this.isLockedToday = true;
     this.lockReason = reason;
+    this.saveLedgerState();
   }
 
-  resetDailySession() {
+  resetDailySession(dateIst = null) {
+    this.dateIst = dateIst || NiftyOptionsSniperDaemon.getIstDateString();
     this.tradesToday = 0;
     this.dailyPnl = 0;
     this.isLockedToday = false;
     this.lockReason = '';
     this.currentPosition = null;
+    this.lastExitMinute = null;
+    this.lastExitWasSl = false;
+    this.capital = this.initialCapital;
+    this.saveLedgerState();
+  }
+
+  static getIstDateString(dateInput = new Date()) {
+    const d = dateInput instanceof Date ? dateInput : new Date(dateInput);
+    const ms = Number.isNaN(d.getTime()) ? Date.now() : d.getTime();
+    const ist = new Date(ms + 330 * 60 * 1000);
+    const y = ist.getUTCFullYear();
+    const m = String(ist.getUTCMonth() + 1).padStart(2, '0');
+    const day = String(ist.getUTCDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  }
+
+  _readLedgerFileSafely() {
+    if (!this.ledgerPath || !fs.existsSync(this.ledgerPath)) {
+      return null;
+    }
+    try {
+      const raw = fs.readFileSync(this.ledgerPath, 'utf8');
+      if (!raw || !raw.trim()) return null;
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? parsed : null;
+    } catch (err) {
+      console.warn(`⚠️ Failed to parse sniper ledger (${this.ledgerPath}): ${err.message}`);
+      return null;
+    }
+  }
+
+  loadLedgerState() {
+    const parsed = this._readLedgerFileSafely();
+    this._ledgerHydrated = true;
+    if (!parsed) {
+      return { restored: false, reason: 'MISSING_OR_CORRUPT' };
+    }
+
+    const existingClosed = Array.isArray(parsed.closedTrades) ? parsed.closedTrades : [];
+    this.closedTrades = existingClosed.slice();
+    this.ledgerStats = {
+      totalTrades: Number.isFinite(parsed.totalTrades) ? parsed.totalTrades : existingClosed.length,
+      wins: Number.isFinite(parsed.wins) ? parsed.wins : existingClosed.filter(t => (Number(t.netPnl) || 0) > 0).length,
+      losses: Number.isFinite(parsed.losses) ? parsed.losses : existingClosed.filter(t => (Number(t.netPnl) || 0) < 0).length,
+      totalPnl: Number.isFinite(parsed.totalPnl)
+        ? parsed.totalPnl
+        : Number(existingClosed.reduce((acc, t) => acc + (Number(t.netPnl) || 0), 0).toFixed(2))
+    };
+
+    const todayIst = NiftyOptionsSniperDaemon.getIstDateString();
+    if (parsed.dateIst === todayIst) {
+      this.dateIst = todayIst;
+      this.tradesToday = Number.isFinite(parsed.tradesToday) ? parsed.tradesToday : 0;
+      this.dailyPnl = Number.isFinite(parsed.dailyPnl) ? parsed.dailyPnl : 0;
+      this.isLockedToday = Boolean(parsed.isLockedToday);
+      this.lockReason = typeof parsed.lockReason === 'string' ? parsed.lockReason : '';
+      this.currentPosition = parsed.currentPosition && typeof parsed.currentPosition === 'object'
+        ? parsed.currentPosition
+        : null;
+      this.lastExitMinute = Number.isFinite(parsed.lastExitMinute) ? parsed.lastExitMinute : null;
+      this.lastExitWasSl = Boolean(parsed.lastExitWasSl);
+      this.capital = Math.max(0, this.initialCapital + this.dailyPnl);
+      return { restored: true, sameDay: true, dateIst: todayIst };
+    }
+
+    this.dateIst = todayIst;
+    this.tradesToday = 0;
+    this.dailyPnl = 0;
+    this.isLockedToday = false;
+    this.lockReason = '';
+    this.currentPosition = null;
+    this.lastExitMinute = null;
+    this.lastExitWasSl = false;
+    this.capital = this.initialCapital;
+    return { restored: true, sameDay: false, dateIst: todayIst };
+  }
+
+  saveLedgerState() {
+    if (!this.persistLedger || !this.ledgerPath) {
+      return false;
+    }
+
+    let tmpPath = null;
+    try {
+      const dir = path.dirname(this.ledgerPath);
+      if (!fs.existsSync(dir)) {
+        fs.mkdirSync(dir, { recursive: true });
+      }
+
+      const existing = this._readLedgerFileSafely() || {};
+      if (!this._ledgerHydrated) {
+        const existingClosed = Array.isArray(existing.closedTrades) ? existing.closedTrades : [];
+        if (existingClosed.length > 0) {
+          this.closedTrades = [...existingClosed, ...this.closedTrades];
+          this.ledgerStats = {
+            totalTrades: (Number.isFinite(existing.totalTrades) ? existing.totalTrades : existingClosed.length) + this.ledgerStats.totalTrades,
+            wins: (Number.isFinite(existing.wins) ? existing.wins : existingClosed.filter(t => (Number(t.netPnl) || 0) > 0).length) + this.ledgerStats.wins,
+            losses: (Number.isFinite(existing.losses) ? existing.losses : existingClosed.filter(t => (Number(t.netPnl) || 0) < 0).length) + this.ledgerStats.losses,
+            totalPnl: Number(((Number.isFinite(existing.totalPnl) ? existing.totalPnl : existingClosed.reduce((acc, t) => acc + (Number(t.netPnl) || 0), 0)) + this.ledgerStats.totalPnl).toFixed(2))
+          };
+        }
+        this._ledgerHydrated = true;
+      }
+
+      const payload = {
+        ...existing,
+        updatedAt: new Date().toISOString(),
+        dateIst: this.dateIst || NiftyOptionsSniperDaemon.getIstDateString(),
+        tradesToday: this.tradesToday,
+        dailyPnl: this.dailyPnl,
+        isLockedToday: this.isLockedToday,
+        lockReason: this.lockReason,
+        currentPosition: this.currentPosition,
+        lastExitMinute: this.lastExitMinute,
+        lastExitWasSl: this.lastExitWasSl,
+        totalTrades: this.ledgerStats.totalTrades,
+        wins: this.ledgerStats.wins,
+        losses: this.ledgerStats.losses,
+        totalPnl: this.ledgerStats.totalPnl,
+        closedTrades: this.closedTrades
+      };
+
+      tmpPath = `${this.ledgerPath}.${process.pid}.${Date.now()}.tmp`;
+      fs.writeFileSync(tmpPath, JSON.stringify(payload, null, 2), 'utf8');
+      fs.renameSync(tmpPath, this.ledgerPath);
+      tmpPath = null;
+      return true;
+    } catch (err) {
+      console.warn(`⚠️ Failed to persist sniper ledger (${this.ledgerPath}): ${err.message}`);
+      if (tmpPath && fs.existsSync(tmpPath)) {
+        try { fs.unlinkSync(tmpPath); } catch (_) {}
+      }
+      return false;
+    }
+  }
+
+  /**
+   * Sniper Entry Timing Engine: Exact IST entry window, prime session remaining time, and Theta exit deadline.
+   */
+  static buildEntryTimingPlan(candleTimestamp, thetaTimeoutMinutes = 40) {
+    const base = new Date(candleTimestamp || Date.now());
+    const fmt = (d) => d.toLocaleTimeString('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true
+    }).toUpperCase();
+
+    const totalMinutesIST = (base.getUTCHours() * 60 + base.getUTCMinutes() + 330) % 1440;
+    const windowEnd = new Date(base.getTime() + 10 * 60 * 1000); // 10m valid entry window (2 candles)
+    const thetaDeadline = new Date(base.getTime() + thetaTimeoutMinutes * 60 * 1000);
+
+    let sessionLabel = 'Prime Momentum Window';
+    let sessionRemainingMins = 0;
+    if (totalMinutesIST >= 585 && totalMinutesIST <= 690) {
+      sessionLabel = 'Morning Momentum (09:45 AM – 11:30 AM IST)';
+      sessionRemainingMins = 690 - totalMinutesIST;
+    } else if (totalMinutesIST >= 795 && totalMinutesIST <= 885) {
+      sessionLabel = 'Afternoon Institutional (01:15 PM – 02:45 PM IST)';
+      sessionRemainingMins = 885 - totalMinutesIST;
+    }
+
+    return {
+      signalTime: `${fmt(base)} IST`,
+      entryWindow: `${fmt(base)} – ${fmt(windowEnd)} IST`,
+      validForMinutes: 10,
+      sessionLabel,
+      sessionRemainingMins,
+      thetaExitTime: `${fmt(thetaDeadline)} IST`,
+      thetaTimeoutMinutes
+    };
+  }
+
+  /**
+   * Evaluate BANK NIFTY (^NSEBANK) alongside NIFTY 50 without mutating NIFTY position state.
+   */
+  async scanBankNiftySetup(tf = this.timeframe || '5m', benchmarkCandle = null, context = {}) {
+    if (!isIntradayAgentActive() || this.isLockedToday) return null;
+    const raw = await this.feed.fetchCandles('^NSEBANK', tf, '5d');
+    if (!raw || raw.length < 26) return null;
+    const candles = this.feed.enrichIndicators(raw);
+    if (!candles || candles.length < 26) return null;
+
+    const tfMs = (tf === '3m' ? 3 : 5) * 60 * 1000;
+    const latest = candles[candles.length - 1];
+    const closedIdx = Date.now() >= ((latest.timestamp * 1000) + tfMs) ? candles.length - 1 : candles.length - 2;
+    if (closedIdx < 25) return null;
+
+    const closedCandle = candles[closedIdx];
+    const history = candles.slice(Math.max(0, closedIdx - 25), closedIdx);
+    const totalMinutesIST = (new Date(closedCandle.time).getUTCHours() * 60 + new Date(closedCandle.time).getUTCMinutes() + 330) % 1440;
+    const inWindow = (totalMinutesIST >= 585 && totalMinutesIST <= 690) || (totalMinutesIST >= 795 && totalMinutesIST <= 885);
+    if (!inWindow) return null;
+
+    const signal = this.scorer.evaluateSetup(closedCandle, history, benchmarkCandle || closedCandle, {
+      is24x7: false,
+      minAdx: this.minAdx,
+      allowMeanReversion: this.allowMeanReversion,
+      requireMacroAligned: this.requireMacroAligned,
+      macro15m: context.macro15m,
+      marketBreadth: context.marketBreadth
+    });
+    if (!signal.isQualified || signal.score < this.minConfidenceThreshold) {
+      return { action: 'NO_SETUP', score: signal.score, timestamp: closedCandle.timestamp };
+    }
+
+    const tYears = DerivativesMath.calculateDaysToWeeklyExpiry(closedCandle.time);
+    const vixVal = context.vixData?.vix || 14.5;
+    const ivDecimal = vixVal / 100.0;
+    const atmStrike = Math.round(closedCandle.close / 100) * 100;
+    const optionType = signal.action === 'BUY' ? 'CE' : 'PE';
+    const estPremium = DerivativesMath.blackScholesPrice(closedCandle.close, atmStrike, tYears, ivDecimal, 0.065, optionType);
+    const greeks = DerivativesMath.calculateGreeks(closedCandle.close, atmStrike, tYears, ivDecimal, 0.065, optionType);
+    const rr = DerivativesMath.calculateDynamicRiskReward(closedCandle.close, closedCandle.atr, greeks.delta, vixVal);
+    const thetaTimeoutMinutes = DerivativesMath.calculateDynamicThetaTimerMinutes(tYears);
+    const timingPlan = NiftyOptionsSniperDaemon.buildEntryTimingPlan(closedCandle.time, thetaTimeoutMinutes);
+
+    return {
+      action: 'ENTRY_TRIGGERED',
+      timestamp: closedCandle.timestamp,
+      contract: `BANKNIFTY ${atmStrike} ${optionType}`,
+      optionType,
+      spotEntry: closedCandle.close,
+      spotStopLoss: signal.stopLoss,
+      spotTarget1: signal.target1,
+      spotTarget2: signal.target2,
+      entryPremium: estPremium,
+      stopLossPremium: Number(Math.max(1, estPremium - rr.optionSlPoints).toFixed(2)),
+      target1Premium: Number((estPremium + rr.optionTarget1Points).toFixed(2)),
+      target2Premium: Number((estPremium + rr.optionTarget2Points).toFixed(2)),
+      score: signal.score,
+      setupType: signal.setupType || 'TREND_MOMENTUM',
+      expectedHoldMinutes: signal.expectedHoldMinutes || '10–25 min',
+      factors: signal.factors || [],
+      timingPlan,
+      rrInfo: rr
+    };
   }
 }
 
 // Self-Test Execution
-async function runSniperDemo() {
+async function runSniperDemo(options = {}) {
+  const daemon = new NiftyOptionsSniperDaemon({
+    ledgerPath: options.ledgerPath || null,
+    persistLedger: Boolean(options.ledgerPath),
+    restoreLedger: false
+  });
   console.log('========================================================================================');
-  console.log('🦅 GARUDA Alpha-Quant: NIFTY 50 Options Sniper Daemon ("The ₹1,800 Lock Engine")');
-  console.log('Capital: ₹5,000 | Trade Size: 1 Lot (25 Qty) | Daily Goal: +₹1,500 to +₹1,800');
-  console.log('Stop Loss: 18 Pts (~₹450) | Target: +36 to +72 Pts | Daily Lock Active: YES');
+  console.log('🦅 GARUDA Alpha-Quant: NIFTY 50 Options Sniper Daemon (Dynamic Risk & Lot Engine)');
+  console.log(`Capital: ₹${daemon.initialCapital} | Lot Size: ${daemon.lotSize} Qty | Daily Profit Lock: +₹${daemon.dailyTarget}`);
+  console.log(`Max Daily Loss Lock: -₹${daemon.maxDailyLoss} | Dynamic ATR/Delta SL & Targets | Daily Lock Active: YES`);
   console.log('========================================================================================\n');
-
-  const daemon = new NiftyOptionsSniperDaemon();
-  const rawCandles = await daemon.feed.fetchCandles(BENCHMARK_SYMBOL, '5m', '5d');
+  const tf = daemon.timeframe === '3m' ? '3m' : '5m';
+  const rawCandles = await daemon.feed.fetchCandles(BENCHMARK_SYMBOL, tf, '5d');
 
   if (!rawCandles || rawCandles.length < 50) {
     console.log('❌ Insufficient live market data.');
@@ -310,18 +675,14 @@ async function runSniperDemo() {
   }
 
   const candles = daemon.feed.enrichIndicators(rawCandles);
-  candles.forEach(c => {
-    const range = c.high - c.low;
-    c.volumeRatio = (c.atr && range > c.atr * 1.1) ? 1.6 : 1.0;
-  });
 
-  console.log(`✓ Synchronized ${candles.length} real 5-minute Nifty candles.`);
+  console.log(`✓ Synchronized ${candles.length} real ${tf} Nifty candles.`);
   console.log('📡 Fetching Big-3 Institutional Heavyweights (HDFC Bank, Reliance, ICICI Bank)...');
 
   const heavyweightsData = [];
   for (const hw of HEAVYWEIGHT_SYMBOLS) {
     try {
-      const raw = await daemon.feed.fetchCandles(hw.symbol, '5m', '5d');
+      const raw = await daemon.feed.fetchCandles(hw.symbol, tf, '5d');
       if (raw && raw.length >= 20) {
         heavyweightsData.push({
           ...hw,
@@ -335,9 +696,47 @@ async function runSniperDemo() {
   console.log('\nSimulating Sniper Execution with Big-3 Confluence & ITM Strike Selection...\n');
 
   const vixData = await daemon.feed.fetchIndiaVix();
-  const macro15m = await daemon.feed.fetchMacro15mTrend();
   console.log(`📡 VIX Adaptor: ${vixData.note}`);
-  console.log(`📡 Macro Matrix: ${macro15m.summary}\n`);
+  console.log(`📡 Macro Matrix: Point-in-time 15m EMA9/EMA21 (zero look-ahead) | Min ADX: ${daemon.minAdx} | MeanRev: ${daemon.allowMeanReversion} | Post-SL Cooldown: ${daemon.cooldownMinutesAfterSl}m\n`);
+
+  const computePointInTimeMacro15m = (arr, endIdx) => {
+    const start = Math.max(0, endIdx - 120);
+    const slice = arr.slice(start, endIdx + 1);
+    const map = new Map();
+    for (const c of slice) {
+      const b = Math.floor(c.timestamp / 900) * 900;
+      const ex = map.get(b);
+      if (!ex) map.set(b, { close: c.close, timestamp: b });
+      else ex.close = c.close;
+    }
+    const bars = Array.from(map.values()).sort((a, b) => a.timestamp - b.timestamp);
+    if (bars.length < 22) return { macroTrend: 'SIDEWAYS', summary: '15m Macro: SIDEWAYS (warmup)' };
+    const ema = (vals, p) => {
+      const k = 2 / (p + 1);
+      let e = vals[0];
+      for (let idx = 1; idx < vals.length; idx++) e = vals[idx] * k + e * (1 - k);
+      return e;
+    };
+    const closes = bars.map(b => b.close);
+    const e9 = ema(closes, 9);
+    const e21 = ema(closes, 21);
+    const last = closes[closes.length - 1];
+    if (e9 > e21 && last > e21) return { macroTrend: 'BULLISH', summary: '15m Macro Trend: BULLISH (PIT)' };
+    if (e9 < e21 && last < e21) return { macroTrend: 'BEARISH', summary: '15m Macro Trend: BEARISH (PIT)' };
+    return { macroTrend: 'SIDEWAYS', summary: '15m Macro Trend: SIDEWAYS (PIT)' };
+  };
+
+  const calcEstRoundTripCost = (entryPrem, exitPrem, qty) => {
+    const brokerage = 40;
+    const buyVal = entryPrem * qty;
+    const sellVal = exitPrem * qty;
+    const stt = sellVal * 0.001;
+    const exch = (buyVal + sellVal) * 0.00035;
+    const gst = (brokerage + exch) * 0.18;
+    const stamp = buyVal * 0.00003;
+    const slippage = 0.5 * 2 * qty; // 0.5pt/side slippage
+    return Number((brokerage + stt + exch + gst + stamp + slippage).toFixed(2));
+  };
 
   let currentDate = '';
   const executedTrades = [];
@@ -354,8 +753,8 @@ async function runSniperDemo() {
     });
 
     const marketBreadth = daemon.feed.calculateMarketBreadth(hwCandles);
-    const optionChain = daemon.optionRadar.evaluateOptionChain(candle.close, { vix: vixData.vix, macroTrend: macro15m.macroTrend });
-    const context = { vixData, macro15m, marketBreadth, optionChain };
+    const macro15m = computePointInTimeMacro15m(candles, i);
+    const context = { vixData, macro15m, marketBreadth, optionChain: null };
 
     // Day change reset
     if (dateStr !== currentDate) {
@@ -383,9 +782,12 @@ async function runSniperDemo() {
     }
 
     if (event.action === 'ENTRY_TRIGGERED') {
-      console.log(`  ⚡ [SIGNAL] ${dateStr} ${event.position.entryTime} -> BUY ${event.position.contract} @ ₹${event.position.entryPremium} | SL: ₹${event.position.stopLossPremium} | Score: ${event.position.score}%`);
-      if (event.position.factors && event.position.factors.length > 0) {
-        console.log(`     🧠 Institutional Driver: ${event.position.factors[0]}`);
+      const p = event.position;
+      const spotMoveT1 = Math.abs(p.spotTarget1 - p.niftySpotEntry).toFixed(0);
+      const spotMoveT2 = Math.abs(p.spotTarget2 - p.niftySpotEntry).toFixed(0);
+      console.log(`  ⚡ [SIGNAL] ${dateStr} ${p.entryTime} -> BUY ${p.contract} @ ₹${p.entryPremium} | SL: ₹${p.stopLossPremium} | Spot T1: +${spotMoveT1}pts / T2: +${spotMoveT2}pts | Hold: ${p.expectedHoldMinutes} | Score: ${p.score}% [${p.setupType}]`);
+      if (p.factors && p.factors.length > 0) {
+        console.log(`     🧠 Institutional Driver: ${p.factors[0]}`);
       }
     }
   }
@@ -393,10 +795,13 @@ async function runSniperDemo() {
   console.log(`  📅 [DAY END] ${currentDate} | Day P&L: ${daemon.dailyPnl >= 0 ? '+' : ''}₹${daemon.dailyPnl} | Status: ${daemon.lockReason || 'Session Closed'}\n`);
 
   console.log('========================================================================================');
-  console.log(`🏆 TOTAL SNIPER RESULT (BIG-3 + ITM ENGINE):`);
+  console.log(`🏆 TOTAL SNIPER RESULT (BIG-3 + ITM ENGINE | COST-ADJUSTED):`);
   console.log(`Total Trades: ${executedTrades.length}`);
-  const totalNet = executedTrades.reduce((acc, t) => acc + t.netPnl, 0);
-  console.log(`Net Realized P&L: ${totalNet >= 0 ? '+' : ''}₹${totalNet} on ₹5,000 Capital (+${((totalNet / 5000) * 100).toFixed(1)}% ROI)`);
+  const totalGross = executedTrades.reduce((acc, t) => acc + t.netPnl, 0);
+  const totalCost = Math.round(executedTrades.reduce((acc, t) => acc + calcEstRoundTripCost(t.entryPremium, t.exitPremium, t.quantity || daemon.lotSize), 0));
+  const totalNet = Math.round(totalGross - totalCost);
+  console.log(`Gross P&L: ${totalGross >= 0 ? '+' : ''}₹${totalGross} | Est. Costs+Slippage: ₹${totalCost}`);
+  console.log(`Net Realized P&L: ${totalNet >= 0 ? '+' : ''}₹${totalNet} on ₹${daemon.initialCapital} Capital (${((totalNet / daemon.initialCapital) * 100).toFixed(1)}% ROI)`);
   console.log('========================================================================================\n');
 }
 
@@ -407,10 +812,23 @@ async function runLiveMarketScanner() {
   console.log('Active Monitoring: Continuous 30s High/Low Position Guard | 5-Minute Candle Breakout');
   console.log('========================================================================================\n');
 
-  const daemon = new NiftyOptionsSniperDaemon();
+  const daemon = new NiftyOptionsSniperDaemon({
+    restoreLedger: true,
+    persistLedger: true
+  });
   let lastProcessedCandleTimestamp = null;
+  let lastBankNiftyAlertTimestamp = null;
   let lastRadarScanMinutes = 0;
   let lastActiveDateStr = '';
+
+  if (daemon.broker) {
+    const brokerCheck = await daemon.verifyMotilalBrokerQuote();
+    if (brokerCheck.connected) {
+      console.log(`📡 Motilal moAPI Connected (${brokerCheck.mode}) | Live Orders: ${brokerCheck.liveOrdersEnabled ? 'ENABLED' : 'GATED (MOTILAL_LIVE_ENABLED=false)'} | Quote Verify: OK`);
+    } else {
+      console.warn(`⚠️ Motilal moAPI Quote Verify Pending: ${brokerCheck.reason}`);
+    }
+  }
 
   // Check trader CLI preference (e.g. --asset=NIFTY or --asset=SBIN)
   const assetArg = process.argv.find(a => a.startsWith('--asset='));
@@ -424,8 +842,9 @@ async function runLiveMarketScanner() {
   async function checkMarket() {
     try {
       const now = new Date();
-      const dayOfWeek = now.getDay(); // 0 is Sunday, 6 is Saturday
-      const totalMinutesIST = (now.getUTCHours() * 60 + now.getUTCMinutes() + 330) % 1440;
+      const istNow = new Date(now.getTime() + 330 * 60 * 1000);
+      const dayOfWeek = istNow.getUTCDay(); // IST weekday: 0=Sun, 6=Sat
+      const totalMinutesIST = istNow.getUTCHours() * 60 + istNow.getUTCMinutes();
       const currentDateStr = now.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric' });
       const timeNow = now.toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata' });
 
@@ -452,32 +871,63 @@ async function runLiveMarketScanner() {
       }
 
       // 3. Fetch 5-day lookback so indicators are 100% computed even at 09:16 AM
-      const rawCandles = await daemon.feed.fetchCandles(BENCHMARK_SYMBOL, '5m', '5d');
-      if (!rawCandles || rawCandles.length < 25) {
+      const tf = daemon.timeframe || '5m';
+      const tfMinutes = tf === '3m' ? 3 : 5;
+      const tfMs = tfMinutes * 60 * 1000;
+      const rawCandles = await daemon.feed.fetchCandles(BENCHMARK_SYMBOL, tf, '5d');
+      if (!rawCandles || rawCandles.length < 26) {
         console.warn(`[${timeNow}] ⚠️ Insufficient candles from feed (${rawCandles ? rawCandles.length : 0}). Retrying next tick...`);
         return;
       }
 
       const candles = daemon.feed.enrichIndicators(rawCandles);
-      const currentCandle = candles[candles.length - 1];
+      if (!candles || candles.length < 26) return;
 
-      // 4. Fetch Big-3 Heavyweights current candles
+      const latestTickCandle = candles[candles.length - 1];
+      // Closed-candle selection: if the latest candle is still forming, evaluate candles[length - 2]
+      const nowMs = now.getTime();
+      const latestCandleEndMs = (latestTickCandle.timestamp * 1000) + tfMs;
+      const closedIndex = nowMs >= latestCandleEndMs ? candles.length - 1 : candles.length - 2;
+      if (closedIndex < 25) return;
+      const closedCandle = candles[closedIndex];
+
+      // 3B. Attempt live Motilal moAPI quote for benchmark spot (never overwrite closed-bar entry source label)
+      let niftyMotilalLtp = null;
+      let niftySpotFallbackReason = daemon.broker ? 'MOTILAL_UNMAPPED_SYMBOL' : 'MOTILAL_NOT_CONFIGURED';
+      if (daemon.broker) {
+        const moNifty = await fetchMotilalQuote(BENCHMARK_SYMBOL, { adapter: daemon.broker });
+        if (moNifty.ok) {
+          niftyMotilalLtp = moNifty.price;
+          niftySpotFallbackReason = null;
+          latestTickCandle.close = moNifty.price;
+          latestTickCandle.high = Math.max(latestTickCandle.high, moNifty.price);
+          latestTickCandle.low = Math.min(latestTickCandle.low, moNifty.price);
+        } else {
+          niftySpotFallbackReason = moNifty.error || moNifty.dataSource;
+        }
+      }
+
+      // 4. Fetch Big-3 Heavyweights & align to closedCandle.timestamp
       const hwCandles = [];
       for (const hw of HEAVYWEIGHT_SYMBOLS) {
         try {
-          const hwRaw = await daemon.feed.fetchCandles(hw.symbol, '5m', '5d');
-          if (hwRaw && hwRaw.length > 0) {
+          const hwRaw = await daemon.feed.fetchCandles(hw.symbol, tf, '5d');
+          if (hwRaw && hwRaw.length > 1) {
             const enriched = daemon.feed.enrichIndicators(hwRaw);
-            hwCandles.push({ symbol: hw.symbol, name: hw.name, candle: enriched[enriched.length - 1] });
+            if (enriched && enriched.length > 0) {
+              const matched = enriched.find(c => c.timestamp === closedCandle.timestamp)
+                || enriched[Math.max(0, enriched.length - 2)];
+              if (matched) hwCandles.push({ symbol: hw.symbol, name: hw.name, candle: matched });
+            }
           }
         } catch (e) {}
       }
 
-      const history = candles.slice(Math.max(0, candles.length - 26), candles.length - 1);
+      const history = candles.slice(Math.max(0, closedIndex - 25), closedIndex);
 
-      // 5. IF POSITION IS OPEN: Continuous 30-second guard (Never wait for 5m candle close!)
+      // 5. IF POSITION IS OPEN: Continuous 30-second guard (uses latestTickCandle for real-time SL/Target)
       if (daemon.currentPosition) {
-        const exitEvent = daemon.manageOpenPosition(currentCandle, totalMinutesIST, timeNow);
+        const exitEvent = daemon.manageOpenPosition(latestTickCandle, totalMinutesIST, timeNow);
         if (exitEvent.action === 'EXIT_TRIGGERED') {
           const t = exitEvent.trade;
           const msg = 
@@ -500,23 +950,22 @@ Capital protected. Profits locked!`;
             await daemon.notifier.sendMessage(lockMsg);
           }
         }
-        return;
       }
 
-      // 6. IF NO POSITION: Only evaluate fresh entry ONCE per 5-minute candle timestamp
-      if (lastProcessedCandleTimestamp === currentCandle.timestamp) {
-        return; // Candle already scanned for entry
+      // 6. Evaluate fresh setups (NIFTY if flat, plus BANK NIFTY & Opportunity Radar) ONCE per CLOSED candle timestamp
+      if (lastProcessedCandleTimestamp === closedCandle.timestamp) {
+        return; // Closed candle already scanned for entry
       }
-      lastProcessedCandleTimestamp = currentCandle.timestamp;
+      lastProcessedCandleTimestamp = closedCandle.timestamp;
 
-      console.log(`[${timeNow}] 🔍 Scanning new 5-minute candle (${new Date(currentCandle.time).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' })}) | Nifty: ₹${currentCandle.close}`);
+      console.log(`[${timeNow}] 🔍 Scanning closed ${tf} candle (${new Date(closedCandle.time).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' })}) | Nifty Closed Bar: ₹${closedCandle.close} [${shortSourceTag('YAHOO_FINANCE_FALLBACK')}]${niftyMotilalLtp !== null ? ` | Live LTP: ₹${niftyMotilalLtp} [MOTILAL]` : ''}`);
 
-      // 7. Periodic Opportunity Radar Check (Once every 15 minutes in morning window)
-      const isMorning = totalMinutesIST >= 585 && totalMinutesIST <= 690;
-      if (isMorning && (totalMinutesIST - lastRadarScanMinutes >= 15)) {
+      // 7. Periodic Opportunity Radar Check (Once every 15 minutes in Morning & Afternoon windows)
+      const inPrimeWindow = (totalMinutesIST >= 585 && totalMinutesIST <= 690) || (totalMinutesIST >= 795 && totalMinutesIST <= 885);
+      if (inPrimeWindow && (totalMinutesIST - lastRadarScanMinutes >= 15 || lastRadarScanMinutes > totalMinutesIST)) {
         lastRadarScanMinutes = totalMinutesIST;
         try {
-          const opp = await daemon.radar.scanOpportunities(daemon.capital);
+          const opp = await daemon.radar.scanOpportunities(daemon.capital, tf);
           if (opp && opp.hasSuperAlpha && opp.advisoryMessage) {
             console.log('\n' + opp.advisoryMessage + '\n');
             await daemon.notifier.sendMessage(opp.advisoryMessage);
@@ -528,32 +977,128 @@ Capital protected. Profits locked!`;
       const vixData = await daemon.feed.fetchIndiaVix();
       const macro15m = await daemon.feed.fetchMacro15mTrend();
       const marketBreadth = daemon.feed.calculateMarketBreadth(hwCandles);
-      const optionChain = daemon.optionRadar.evaluateOptionChain(currentCandle.close, { vix: vixData.vix, macroTrend: macro15m.macroTrend });
+      const optionChain = daemon.optionRadar.evaluateOptionChain(closedCandle.close, { vix: vixData.vix, macroTrend: macro15m.macroTrend });
       const context = { vixData, macro15m, marketBreadth, optionChain };
 
-      // 9. Evaluate fresh Nifty setup with Multi-Tier Institutional Confluence
-      const event = daemon.evaluateCandle(currentCandle, history, hwCandles, context);
+      // 9. Evaluate fresh Nifty setup ONLY when no NIFTY position is currently open
+      const event = !daemon.currentPosition
+        ? daemon.evaluateCandle(closedCandle, history, hwCandles, context)
+        : { action: 'POSITION_OPEN' };
+
+      // 9B. Evaluate BANK NIFTY (^NSEBANK) alongside NIFTY 50 (Morning & Afternoon windows)
+      try {
+        const bnfEvent = await daemon.scanBankNiftySetup(tf, closedCandle, context);
+        if (bnfEvent && bnfEvent.action === 'ENTRY_TRIGGERED' && bnfEvent.timestamp !== lastBankNiftyAlertTimestamp) {
+          lastBankNiftyAlertTimestamp = bnfEvent.timestamp;
+          const bnfSpotSlPts = Math.abs(bnfEvent.spotEntry - bnfEvent.spotStopLoss).toFixed(0);
+          const bnfSpotT1Pts = Math.abs(bnfEvent.spotTarget1 - bnfEvent.spotEntry).toFixed(0);
+          const bnfSpotT2Pts = Math.abs(bnfEvent.spotTarget2 - bnfEvent.spotEntry).toFixed(0);
+          const bnfBadge = bnfEvent.setupType === 'MEAN_REVERSION_SCALP' ? 'Mean-Reversion Scalp' : 'Trend Momentum';
+          let bnfMotilalLtp = null;
+          let bnfFallbackReason = daemon.broker ? 'MOTILAL_UNMAPPED_SYMBOL' : 'MOTILAL_NOT_CONFIGURED';
+          if (daemon.broker) {
+            const moBnf = await fetchMotilalQuote('^NSEBANK', { adapter: daemon.broker });
+            if (moBnf.ok) {
+              bnfMotilalLtp = moBnf.price;
+              bnfFallbackReason = null;
+            } else {
+              bnfFallbackReason = moBnf.error || moBnf.dataSource;
+            }
+          }
+          const bnfSourceLine = bnfMotilalLtp !== null
+            ? `📡 *Live Spot LTP [MOTILAL]*: ₹${bnfMotilalLtp} | Candle Entry: ${formatDataSourceLabel('YAHOO_FINANCE_FALLBACK')}`
+            : `📡 *Data Source*: ${formatDataSourceLabel('YAHOO_FINANCE_FALLBACK')} (reason: ${bnfFallbackReason})`;
+          const bnfMsg =
+`🦅 *GARUDA SNIPER ALERT: BANK NIFTY ENTRY*
+⚡ *Action*: *BUY ${bnfEvent.contract}* | *Mode*: ${bnfBadge}
+📍 *BANKNIFTY Spot (Closed Bar) [${shortSourceTag('YAHOO_FINANCE_FALLBACK')}]*: ₹${bnfEvent.spotEntry} | Spot SL: ₹${bnfEvent.spotStopLoss} (${bnfSpotSlPts} pts) | Spot T1: ₹${bnfEvent.spotTarget1} (+${bnfSpotT1Pts} pts) | Spot T2: ₹${bnfEvent.spotTarget2} (+${bnfSpotT2Pts} pts)
+${bnfSourceLine}
+💰 *Est. Option LTP*: ~₹${bnfEvent.entryPremium} | SL: ₹${bnfEvent.stopLossPremium} | T1: ₹${bnfEvent.target1Premium} | T2: ₹${bnfEvent.target2Premium}
+⏰ *SNIPER ENTRY & EXIT PLAN*:
+• *Entry Window*: ${bnfEvent.timingPlan.entryWindow} (${bnfEvent.timingPlan.validForMinutes} min valid)
+• *Expected Hold / Exit*: ${bnfEvent.expectedHoldMinutes} (Target hit ya *${bnfEvent.timingPlan.thetaExitTime}* tak exit)
+📊 *Score*: ${bnfEvent.score}%
+🧠 *Driver*: ${bnfEvent.factors[0] || 'Bank Nifty Confluence'}`;
+          console.log(bnfMsg);
+          await daemon.notifier.sendMessage(bnfMsg);
+        }
+      } catch (bnfErr) {
+        console.warn('⚠️ Bank Nifty scan error:', bnfErr.message);
+      }
 
       if (event.action === 'ENTRY_TRIGGERED') {
         const pos = event.position;
-        const msg = 
+        const qty = pos.quantity || daemon.lotSize;
+        const lots = pos.lots || 1;
+        const lotCost = Math.round(pos.entryPremium * qty);
+        const slPts = pos.rrInfo?.optionSlPoints ?? Number((pos.entryPremium - pos.stopLossPremium).toFixed(2));
+        const slRiskInr = Math.round(slPts * qty);
+        const t1Pts = pos.rrInfo?.optionTarget1Points ?? Number((pos.target1Premium - pos.entryPremium).toFixed(2));
+        const t1ProfitInr = Math.round(t1Pts * qty);
+        const t2Pts = pos.rrInfo?.optionTarget2Points ?? Number((pos.target2Premium - pos.entryPremium).toFixed(2));
+        const t2ProfitInr = Math.round(t2Pts * qty);
+        const monsterPts = pos.rrInfo?.optionMonsterPoints ?? Number((pos.monsterTargetPremium - pos.entryPremium).toFixed(2));
+        const monsterProfitInr = Math.round(monsterPts * qty);
+        const tp = pos.timingPlan;
+
+        const premiumLine = pos.isLiveOptionPrice
+          ? `💰 *Entry Premium (LIVE)*: ₹${pos.entryPremium} (~₹${lotCost.toLocaleString('en-IN')} for ${lots} Lot / ${qty} Qty)`
+          : `💰 *Option LTP*: ⚠️ Live Broker Feed Pending (Est. ~₹${pos.entryPremium} | Broker LTP × ${qty} Qty = ~₹${lotCost.toLocaleString('en-IN')})`;
+
+        const spotT1Move = Math.abs(pos.spotTarget1 - pos.niftySpotEntry).toFixed(0);
+        const spotT2Move = Math.abs(pos.spotTarget2 - pos.niftySpotEntry).toFixed(0);
+        const spotSlMove = Math.abs(pos.niftySpotEntry - pos.spotStopLoss).toFixed(0);
+        const setupBadge = pos.setupType === 'MEAN_REVERSION_SCALP' ? 'Mean-Reversion Scalp' : 'Trend Momentum';
+
+        const niftySourceLine = niftyMotilalLtp !== null
+          ? `📡 *Live Spot LTP [MOTILAL]*: ₹${niftyMotilalLtp} | Candle Entry: ${formatDataSourceLabel('YAHOO_FINANCE_FALLBACK')}`
+          : `📡 *Data Source*: ${formatDataSourceLabel('YAHOO_FINANCE_FALLBACK')}${niftySpotFallbackReason ? ` (reason: ${niftySpotFallbackReason})` : ''}`;
+
+        const msg =
 `🦅 *GARUDA SNIPER ALERT: NIFTY 50 ENTRY*
-⚡ *Action*: *BUY ${pos.contract}*
-💰 *Entry Premium*: ₹${pos.entryPremium} (~₹2,875 for 1 Lot)
-🛑 *Dynamic Stop-Loss*: ₹${pos.stopLossPremium} (SL: ${pos.vixData?.recommendedSLPoints || 18} pts)
-🎯 *Target 1*: ₹${pos.target1Premium} (Trail SL to Cost)
-🏁 *Target 2*: ₹${pos.target2Premium} (+₹900 Profit)
-🚀 *Monster Runner*: Up to ₹${pos.entryPremium + 72} (+₹1,800 Runner)
+⚡ *Action*: *BUY ${pos.contract}* (${lots} Lot = ${qty} Qty) | *Mode*: ${setupBadge}
+📍 *NIFTY Spot (Closed Bar) [${shortSourceTag('YAHOO_FINANCE_FALLBACK')}]*: ₹${pos.niftySpotEntry} | Spot SL: ₹${pos.spotStopLoss} (${spotSlMove} pts) | Spot T1: ₹${pos.spotTarget1} (+${spotT1Move} pts) | Spot T2: ₹${pos.spotTarget2} (+${spotT2Move} pts)
+${niftySourceLine}
+${premiumLine}
+🛑 *Dynamic Stop-Loss*: ₹${pos.stopLossPremium} (SL: ${slPts} pts | Risk: -₹${slRiskInr.toLocaleString('en-IN')})
+🎯 *Target 1*: ₹${pos.target1Premium} (+${t1Pts} pts / +₹${t1ProfitInr.toLocaleString('en-IN')} -> Trail SL to Cost)
+🏁 *Target 2*: ₹${pos.target2Premium} (+${t2Pts} pts / +₹${t2ProfitInr.toLocaleString('en-IN')})
+🚀 *Monster Runner*: Up to ₹${pos.monsterTargetPremium} (+${monsterPts} pts / +₹${monsterProfitInr.toLocaleString('en-IN')})
+⏰ *SNIPER ENTRY & EXIT PLAN*:
+• *Entry Window*: ${tp.entryWindow} (${tp.validForMinutes} min valid — iske baad chase mat karein)
+• *Expected Hold / Exit*: ${pos.expectedHoldMinutes || '10–25 min'} (Target hit ya *${tp.thetaExitTime}* tak exit)
+• *Active Session*: ${tp.sessionLabel} (${tp.sessionRemainingMins}m baaki)
 📊 *Score*: ${pos.score}%
 🧠 *Institutional Drivers*:
 • ${pos.factors[0] || 'Technical Confluence'}
 • ${pos.factors[1] || 'Heavyweights Institutional Confluence'}
 ${pos.optionChain ? `📊 *Option Chain*: PCR ${pos.optionChain.pcr} [${pos.optionChain.sentiment}]` : ''}
 ${pos.macro15m ? `🧭 *Macro Matrix*: ${pos.macro15m.summary}` : ''}
-🔒 *Daily Lock Target*: +₹1,800`;
+🔒 *Daily Lock Target*: +₹${daemon.dailyTarget.toLocaleString('en-IN')}`;
 
         console.log(msg);
         await daemon.notifier.sendMessage(msg);
+
+        if (daemon.broker) {
+          if (daemon.motilalLiveEnabled && daemon.executionEngine) {
+            try {
+              const confirmRes = await daemon.executionEngine.createPendingConfirmation({
+                signalId: `SNIPER-${Date.now()}`,
+                symbol: pos.contract,
+                action: 'BUY',
+                qty,
+                entry: pos.entryPremium,
+                stopLoss: pos.stopLossPremium,
+                target: pos.target1Premium
+              });
+              console.log(`🛡️ Motilal Execution Confirmation:`, confirmRes.created ? `Pending (${confirmRes.confirmToken})` : `Blocked (${confirmRes.reason})`);
+            } catch (execErr) {
+              console.warn('⚠️ Motilal execution confirmation failed:', execErr.message);
+            }
+          } else {
+            console.log(`🛡️ Motilal moAPI wired in signal-only mode (MOTILAL_LIVE_ENABLED=false — no live order placed).`);
+          }
+        }
       }
     } catch (err) {
       console.warn('⚠️ Market scan error:', err.message);

@@ -1,7 +1,7 @@
 # Strategy Status — Unified Benchmark Comparison (`PAPER ONLY`)
 
-> **Policy:** `LIVE_TRADING=false`, `OPTIONS=NO_TRADE`, `holdout SEALED`.  
-> Daily Swing strategies are running in `PAPER_ONLY` forward test (`0/60` closed). All 3 Intraday 5m setups are flagged **`NEGATIVE_60D`** and locked in `INFO_ONLY` mode.
+> **Policy:** `LIVE_TRADING=false` (paper default unless broker adapter enabled), `GQ-INTRADAY-002` Intraday 3m/5m Agents **`ACTIVE`** (`maxTradesPerDay=3`, `minConfidenceThreshold=75`, closed-candle + RSI exhaustion veto + ADX>=22).
+> Daily Swing strategies are running in `PAPER_ONLY` forward test. Legacy `GQ-INTRADAY-001` setups (`ORB_0915_0930`, `PIVOT_R1_S1`, `VWAP_PULLBACK`) remain archived in `NEGATIVE_60D` for historical reference while upgraded `GQ-INTRADAY-002` (`docs/preregistration-GQ-INTRADAY-002.md`) is active.
 
 ## Unified Performance Table (`Daily Swing` + `Intraday 5m` vs `NIFTY Buy & Hold`)
 
