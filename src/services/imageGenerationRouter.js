@@ -52,6 +52,54 @@ function sha256(data) {
   return crypto.createHash("sha256").update(buf).digest("hex");
 }
 
+function validateImageMagicBytes(buf, mimeType = "") {
+  if (!Buffer.isBuffer(buf) || buf.length === 0) {
+    return { ok: false, reason: "Empty image buffer (0 bytes)" };
+  }
+  const mime = String(mimeType || "").toLowerCase();
+  const headText = buf.slice(0, Math.min(buf.length, 256)).toString("utf8").trimStart();
+
+  // Reject JSON/HTML error payloads masquerading as image files (e.g. 329-byte HF/API error .jpg)
+  if (headText.startsWith("{") || headText.startsWith("[")) {
+    return { ok: false, reason: `JSON error payload received instead of image (${buf.length} bytes): ${headText.slice(0, 120)}` };
+  }
+  if (/^<!doctype\s+html|^<html\b/i.test(headText)) {
+    return { ok: false, reason: `HTML error page received instead of image (${buf.length} bytes)` };
+  }
+
+  if (mime === "image/png") {
+    const isPng = buf.length >= 8 &&
+      buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47 &&
+      buf[4] === 0x0d && buf[5] === 0x0a && buf[6] === 0x1a && buf[7] === 0x0a;
+    return isPng ? { ok: true, format: "png" } : { ok: false, reason: `Invalid PNG magic bytes (${buf.length} bytes)` };
+  }
+
+  if (mime === "image/jpeg" || mime === "image/jpg") {
+    const isJpeg = buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+    return isJpeg ? { ok: true, format: "jpeg" } : { ok: false, reason: `Invalid JPEG magic bytes (${buf.length} bytes)` };
+  }
+
+  if (mime === "image/webp") {
+    const isWebp = buf.length >= 12 &&
+      buf.slice(0, 4).toString("ascii") === "RIFF" &&
+      buf.slice(8, 12).toString("ascii") === "WEBP";
+    return isWebp ? { ok: true, format: "webp" } : { ok: false, reason: `Invalid WEBP magic bytes (${buf.length} bytes)` };
+  }
+
+  if (mime === "image/gif") {
+    const hdr = buf.slice(0, 6).toString("ascii");
+    const isGif = hdr === "GIF87a" || hdr === "GIF89a";
+    return isGif ? { ok: true, format: "gif" } : { ok: false, reason: `Invalid GIF magic bytes (${buf.length} bytes)` };
+  }
+
+  if (mime === "image/svg+xml") {
+    const hasSvg = /<svg[\s>]/i.test(buf.toString("utf8", 0, Math.min(buf.length, 2048)));
+    return hasSvg ? { ok: true, format: "svg" } : { ok: false, reason: "Invalid SVG payload (missing <svg tag)" };
+  }
+
+  return { ok: true, format: "unknown" };
+}
+
 function loadFromDisk() {
   ensureDirs();
   try {
@@ -1112,6 +1160,13 @@ class ImageGenerationRouter {
       throw new Error(`Verification failure: SHA-256 mismatch (Expected: ${assetHash}, Computed: ${computedHash})`);
     }
 
+    // Check 5: Valid Image Magic Bytes & Non-JSON/HTML Error Payload Guard
+    const magicCheck = validateImageMagicBytes(fileBytes, mimeType);
+    if (!magicCheck.ok) {
+      try { fs.unlinkSync(filePath); } catch (_) {}
+      throw new Error(`Verification failure: ${magicCheck.reason}`);
+    }
+
     const assetDoc = createCreativeAsset({
       assetId,
       jobId,
@@ -1329,3 +1384,4 @@ class ImageGenerationRouter {
 module.exports = new ImageGenerationRouter();
 module.exports.ImageGenerationRouter = ImageGenerationRouter;
 module.exports.PLATFORM_PRESETS = PLATFORM_PRESETS;
+module.exports.validateImageMagicBytes = validateImageMagicBytes;
