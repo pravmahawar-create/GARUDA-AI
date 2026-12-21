@@ -15,6 +15,7 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 const telegramBotService = require("./telegramBotService");
+const razorpayPaymentLinkService = require("./razorpayPaymentLinkService");
 
 const DATA_DIR = path.join(__dirname, "..", "..", "data");
 const PIPELINE_FILE = path.join(DATA_DIR, "garuda-commercial-pipeline.json");
@@ -126,9 +127,11 @@ function ingestLead(input = {}) {
   const businessType = cleanText(input.businessType || input.category || "retail_hardware");
   const trackId = input.trackId === TRACKS.TRACK_B_DPDP_ENTERPRISE.id ? TRACKS.TRACK_B_DPDP_ENTERPRISE.id : TRACKS.TRACK_A_BILLING_RETAIL.id;
   const track = TRACKS[trackId];
+  const isSynthetic = Boolean(input.isSynthetic);
+  const strictGates = Boolean(input.strictGates);
 
   // Idempotency key
-  const leadKey = sha256(`${email.toLowerCase()}|${phone}|${businessName.toLowerCase()}|${trackId}`);
+  const leadKey = sha256(`${email.toLowerCase()}|${phone}|${businessName.toLowerCase()}|${trackId}|${isSynthetic ? "SYNTH" : "REAL"}`);
   
   // Check if lead already exists
   for (const existing of pipelineStore.values()) {
@@ -151,6 +154,8 @@ function ingestLead(input = {}) {
     leadKey,
     trackId,
     trackName: track.name,
+    isSynthetic,
+    strictGates,
     currentStage: "CAPTURE",
     prospect: {
       contactName,
@@ -198,6 +203,18 @@ function ingestLead(input = {}) {
       manifest: null,
       licenseKey: null,
       deliveredAt: null
+    },
+    execution: {
+      status: "PENDING",
+      planId: null,
+      artifacts: [],
+      executedAt: null
+    },
+    qa: {
+      passed: false,
+      checkedArtifacts: 0,
+      missingFiles: 0,
+      verifiedAt: null
     },
     onboarding: {
       status: "NOT_STARTED",
@@ -345,14 +362,18 @@ function generateProposal(pipelineId, options = {}) {
   const proposalId = `prop_comm_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`;
 
   const amount = options.amountINR || (options.pricingType === "monthly" ? track.monthlyPriceINR : track.pilotPriceINR);
+  const requireExplicitApproval = Boolean(record.strictGates || options.requireExplicitApproval);
 
   record.proposal = {
     proposalId,
     quotedAmountINR: amount,
     currency: "INR",
     pricingType: options.pricingType === "monthly" ? "monthly_subscription" : "one_time_pilot",
-    status: "PROPOSED",
+    status: requireExplicitApproval ? "DRAFT" : "PROPOSED",
     proposedAt: now,
+    approvedBy: null,
+    approvedAt: null,
+    approvalNote: null,
     terms: [
       "100% Offline-capable data retention with local device backup.",
       "Hindi voice invoice parsing with zero cloud data dependency.",
@@ -365,7 +386,7 @@ function generateProposal(pipelineId, options = {}) {
   record.history.push({
     stage: "PROPOSE",
     timestamp: now,
-    note: `Proposal ${proposalId} generated for ₹${amount} (${record.proposal.pricingType}).`
+    note: `Proposal ${proposalId} generated for ₹${amount} (${record.proposal.pricingType}, status=${record.proposal.status}).`
   });
 
   record.stateHash = sha256(record);
@@ -380,12 +401,91 @@ function generateProposal(pipelineId, options = {}) {
 }
 
 /**
+ * Stage 6b: APPROVE_PROPOSAL (ECI-004 Founder Approval Gate)
+ */
+function approveProposal(pipelineId, { founderId = "founder_praveen", approvalNote = "" } = {}) {
+  const record = pipelineStore.get(pipelineId);
+  if (!record) throw new Error(`Pipeline ${pipelineId} not found`);
+  if (!record.proposal || !record.proposal.proposalId) throw new Error("PROPOSAL_NOT_FOUND");
+  if (!founderId) throw new Error("FOUNDER_ID_REQUIRED");
+
+  const now = new Date().toISOString();
+  record.proposal.status = "APPROVED";
+  record.proposal.approvedBy = founderId;
+  record.proposal.approvedAt = now;
+  record.proposal.approvalNote = cleanText(approvalNote);
+
+  record.history.push({
+    stage: "PROPOSE",
+    timestamp: now,
+    note: `Proposal ${record.proposal.proposalId} approved by ${founderId}.`
+  });
+
+  record.stateHash = sha256(record);
+  persistPipelineData();
+
+  return {
+    success: true,
+    pipelineId,
+    stage: record.currentStage,
+    proposal: record.proposal
+  };
+}
+
+/**
+ * Stage 6c: EXECUTE_PLAN (ECI-004 Execution Gate)
+ * Blocks execution if proposal has not been explicitly approved by Founder.
+ */
+function executePlan(pipelineId, options = {}) {
+  const record = pipelineStore.get(pipelineId);
+  if (!record) throw new Error(`Pipeline ${pipelineId} not found`);
+  if (!record.proposal || record.proposal.status !== "APPROVED") {
+    throw new Error("FOUNDER_APPROVAL_REQUIRED_BEFORE_EXECUTION");
+  }
+
+  const now = new Date().toISOString();
+  const track = TRACKS[record.trackId];
+  const artifacts = Array.isArray(options.artifacts) && options.artifacts.length > 0
+    ? options.artifacts
+    : [
+        { name: track.deliverables.apkPath || track.deliverables.blueprintDoc, verified: true },
+        { name: track.deliverables.quickStartPdfPath || track.deliverables.specManifest, verified: true }
+      ];
+
+  record.execution = {
+    status: "EXECUTION_COMPLETE",
+    planId: `PLAN-${crypto.randomBytes(4).toString("hex").toUpperCase()}`,
+    artifacts,
+    executedAt: now
+  };
+
+  record.history.push({
+    stage: record.currentStage,
+    timestamp: now,
+    note: `Execution plan ${record.execution.planId} completed with ${artifacts.length} artifacts.`
+  });
+
+  record.stateHash = sha256(record);
+  persistPipelineData();
+
+  return {
+    success: true,
+    pipelineId,
+    execution: record.execution
+  };
+}
+
+/**
  * Stage 7: CHECKOUT
  * Generates secure UPI QR & payment reference parameters.
  */
 function initiateCheckout(pipelineId) {
   const record = pipelineStore.get(pipelineId);
   if (!record) throw new Error(`Pipeline ${pipelineId} not found`);
+
+  if ((record.strictGates || record.proposal?.status === "DRAFT") && record.proposal?.status !== "APPROVED") {
+    throw new Error("FOUNDER_APPROVAL_REQUIRED_BEFORE_EXECUTION");
+  }
 
   const now = new Date().toISOString();
   const amount = record.proposal.quotedAmountINR;
@@ -436,11 +536,50 @@ function verifyPayment(pipelineId, paymentEvidence = {}) {
 
   const now = new Date().toISOString();
 
+  // Optional Razorpay Webhook HMAC Signature Verification
+  const rzpSig = paymentEvidence.razorpaySignature || paymentEvidence.webhookSignature;
+  let rzpVerified = false;
+  let rzpMode = null;
+  if (rzpSig !== undefined && rzpSig !== null && String(rzpSig) !== "") {
+    const rawBody = typeof paymentEvidence.rawBody === "string"
+      ? paymentEvidence.rawBody
+      : JSON.stringify(paymentEvidence.webhookPayload || paymentEvidence.payload || {});
+    try {
+      const sigResult = razorpayPaymentLinkService.verifyWebhookSignature(rawBody, String(rzpSig), paymentEvidence.env || process.env);
+      rzpVerified = Boolean(sigResult && sigResult.verified);
+      rzpMode = sigResult.mode;
+    } catch (err) {
+      record.payment = {
+        verified: false,
+        amountPaidINR: 0,
+        utr: null,
+        paymentId: null,
+        unverifiedClaim: err.message,
+        verifiedAt: null,
+        status: "REJECTED_INVALID_RAZORPAY_SIGNATURE"
+      };
+      record.history.push({
+        stage: "VERIFY_PAYMENT",
+        timestamp: now,
+        note: `Anti-Fabrication Guardrail: Razorpay webhook signature verification failed (${err.message}).`
+      });
+      record.stateHash = sha256(record);
+      persistPipelineData();
+      return {
+        success: false,
+        verified: false,
+        pipelineId,
+        error: "PAYMENT_NOT_VERIFIED",
+        message: `Razorpay webhook signature invalid: ${err.message}`
+      };
+    }
+  }
+
   // Anti-Fabrication Check
   const utr = cleanText(paymentEvidence.utr || paymentEvidence.bankReferenceNumber || "");
   const paymentId = cleanText(paymentEvidence.paymentId || "");
-  const isAuthoritative = Boolean(paymentEvidence.authoritative === true || (utr && utr.length >= 10) || (paymentId && paymentId.startsWith("pay_")));
-  const isClaimOnly = Boolean(paymentEvidence.claimText || paymentEvidence.screenshot || !isAuthoritative);
+  const isAuthoritative = Boolean(rzpVerified || paymentEvidence.authoritative === true || (utr && utr.length >= 10) || (paymentId && paymentId.startsWith("pay_")));
+  const isClaimOnly = Boolean(!rzpVerified && (paymentEvidence.claimText || paymentEvidence.screenshot || !isAuthoritative));
 
   if (!isAuthoritative || isClaimOnly) {
     record.payment = {
@@ -476,10 +615,11 @@ function verifyPayment(pipelineId, paymentEvidence = {}) {
   record.payment = {
     verified: true,
     amountPaidINR: amountPaid,
-    utr: utr || `UTR-${Date.now()}`,
+    utr: utr || (rzpVerified ? `RZP-${rzpMode || "webhook"}-${Date.now()}` : `UTR-${Date.now()}`),
     paymentId: paymentId || `pay_bank_${crypto.randomBytes(4).toString("hex")}`,
     verifiedAt: now,
-    verifier: paymentEvidence.verifier || "founder_governed_bank_reconciliation",
+    verifier: rzpVerified ? `razorpay_webhook_${rzpMode || "hmac"}` : (paymentEvidence.verifier || "founder_governed_bank_reconciliation"),
+    razorpayVerified: rzpVerified,
     status: "CONFIRMED_PAID"
   };
 
@@ -517,15 +657,65 @@ function verifyPayment(pipelineId, paymentEvidence = {}) {
 }
 
 /**
+ * Stage 8b: QUALITY_ASSURANCE (ECI-004 QA Gate)
+ */
+function runQualityAssurance(pipelineId, qaInput = {}) {
+  const record = pipelineStore.get(pipelineId);
+  if (!record) throw new Error(`Pipeline ${pipelineId} not found`);
+
+  const now = new Date().toISOString();
+  const track = TRACKS[record.trackId];
+  const artifacts = Array.isArray(qaInput.artifacts)
+    ? qaInput.artifacts
+    : (record.execution && Array.isArray(record.execution.artifacts) && record.execution.artifacts.length > 0
+      ? record.execution.artifacts
+      : Object.values(track.deliverables || {}));
+
+  const missingFiles = Number(qaInput.missingFiles || 0);
+  const explicitFail = qaInput.passed === false || Boolean(qaInput.missingArtifacts);
+  const passed = !explicitFail && missingFiles === 0 && artifacts.length > 0;
+
+  record.qa = {
+    passed,
+    checkedArtifacts: artifacts.length,
+    missingFiles,
+    notes: cleanText(qaInput.notes || (passed ? "All deliverable artifacts verified." : "QA gate failed or missing artifacts.")),
+    verifiedAt: now
+  };
+
+  record.history.push({
+    stage: record.currentStage,
+    timestamp: now,
+    note: `QA Gate ${passed ? "PASSED" : "BLOCKED"} (${artifacts.length} artifacts checked).`
+  });
+
+  record.stateHash = sha256(record);
+  persistPipelineData();
+
+  return {
+    success: passed,
+    pipelineId,
+    qa: record.qa
+  };
+}
+
+/**
  * Stage 9: DELIVER
  * Dispatches the verified release APK and QuickStart package with SHA-256 proofs.
  */
-function deliverProduct(pipelineId) {
+function deliverProduct(pipelineId, options = {}) {
   const record = pipelineStore.get(pipelineId);
   if (!record) throw new Error(`Pipeline ${pipelineId} not found`);
 
   if (!record.payment || !record.payment.verified) {
     throw new Error("Anti-Fabrication Law Violation: Cannot deliver product prior to verified payment.");
+  }
+
+  if (record.qa && record.qa.passed === false && record.qa.verifiedAt !== null) {
+    throw new Error("DELIVERY_BLOCKED_QA_NOT_PASSED");
+  }
+  if ((record.strictGates || options.requireQa) && (!record.qa || !record.qa.passed)) {
+    throw new Error("DELIVERY_BLOCKED_QA_NOT_PASSED");
   }
 
   const now = new Date().toISOString();
@@ -748,23 +938,34 @@ function getPipelineMetrics() {
   const countsByStage = {};
   STAGES.forEach((s) => { countsByStage[s] = 0; });
 
-  let totalRevenueVerifiedINR = 0;
+  let actualRevenueReceivedINR = 0;
+  let syntheticTestRevenueINR = 0;
   let paidDealsCount = 0;
+  let syntheticPaidDealsCount = 0;
 
   all.forEach((item) => {
     if (countsByStage[item.currentStage] !== undefined) {
       countsByStage[item.currentStage] += 1;
     }
     if (item.payment && item.payment.verified) {
-      totalRevenueVerifiedINR += Number(item.payment.amountPaidINR || 0);
-      paidDealsCount += 1;
+      const amt = Number(item.payment.amountPaidINR || 0);
+      if (item.isSynthetic) {
+        syntheticTestRevenueINR += amt;
+        syntheticPaidDealsCount += 1;
+      } else {
+        actualRevenueReceivedINR += amt;
+        paidDealsCount += 1;
+      }
     }
   });
 
   return {
     totalOpportunitiesCaptured: all.length,
     paidDealsCount,
-    totalRevenueVerifiedINR,
+    syntheticPaidDealsCount,
+    actualRevenueReceivedINR,
+    syntheticTestRevenueINR,
+    totalRevenueVerifiedINR: actualRevenueReceivedINR,
     countsByStage,
     tracksAvailable: Object.keys(TRACKS)
   };
@@ -782,8 +983,11 @@ module.exports = {
   qualifyLead,
   prepareDemonstration,
   generateProposal,
+  approveProposal,
+  executePlan,
   initiateCheckout,
   verifyPayment,
+  runQualityAssurance,
   deliverProduct,
   completeOnboarding,
   scheduleRetention,

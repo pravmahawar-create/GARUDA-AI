@@ -1,7 +1,12 @@
 const assert = require("assert");
+const crypto = require("crypto");
 const http = require("http");
 const express = require("express");
 process.env.FOUNDER_ADMIN_KEY = process.env.FOUNDER_ADMIN_KEY || "test_founder_pipeline_key";
+process.env.RAZORPAY_LIVE_ENABLED = "false";
+process.env.RAZORPAY_KEY_ID_TEST = process.env.RAZORPAY_KEY_ID_TEST || "rzp_test_garuda1234";
+process.env.RAZORPAY_KEY_SECRET_TEST = process.env.RAZORPAY_KEY_SECRET_TEST || "rzp_test_secret_123456";
+process.env.RAZORPAY_WEBHOOK_SECRET_TEST = process.env.RAZORPAY_WEBHOOK_SECRET_TEST || "garuda_webhook_secret_12345";
 const authContextMiddleware = require("../middleware/authContextMiddleware");
 const revenueRoutes = require("./revenueRoutes");
 
@@ -114,7 +119,156 @@ async function testRevenuePipelineRoutes() {
     const metricsJson = await metricsRes.json();
     assert.strictEqual(metricsRes.status, 200);
     assert(metricsJson.data.totalRevenueVerifiedINR >= 1999);
+    assert.strictEqual(metricsJson.data.actualRevenueReceivedINR, metricsJson.data.totalRevenueVerifiedINR);
     console.log("✔ GET /api/revenue/pipeline/status and /metrics verified cleanly");
+
+    // 10. ECI-004 Strict Gates + Synthetic Revenue Separation + Razorpay Webhook Signature Verification
+    const baselineActualRevenue = metricsJson.data.actualRevenueReceivedINR;
+    const baselineSyntheticRevenue = metricsJson.data.syntheticTestRevenueINR || 0;
+
+    const synthIngestRes = await fetch(`${baseUrl}/pipeline/ingest`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...authHeaders },
+      body: JSON.stringify({
+        businessName: `SYNTHETIC_CLIENT_ECI004_${Date.now()}`,
+        contactName: "Synthetic QA",
+        phone: "9999900000",
+        email: `synth_${Date.now()}@example.invalid`,
+        isSynthetic: true,
+        strictGates: true
+      })
+    });
+    const synthIngestJson = await synthIngestRes.json();
+    assert.strictEqual(synthIngestRes.status, 201);
+    const synthId = synthIngestJson.data.pipelineId;
+
+    // Propose in strict mode -> DRAFT
+    const synthPropRes = await fetch(`${baseUrl}/pipeline/propose/${synthId}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...authHeaders },
+      body: JSON.stringify({ amountINR: 4999 })
+    });
+    const synthPropJson = await synthPropRes.json();
+    assert.strictEqual(synthPropRes.status, 200);
+    assert.strictEqual(synthPropJson.data.proposal.status, "DRAFT");
+
+    // Execute & Checkout blocked before Founder approval
+    const blockedExecRes = await fetch(`${baseUrl}/pipeline/execute/${synthId}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...authHeaders },
+      body: JSON.stringify({})
+    });
+    const blockedExecJson = await blockedExecRes.json();
+    assert.strictEqual(blockedExecRes.status, 400);
+    assert.match(blockedExecJson.message, /FOUNDER_APPROVAL_REQUIRED_BEFORE_EXECUTION/);
+
+    const blockedCheckoutRes = await fetch(`${baseUrl}/pipeline/checkout/${synthId}`, {
+      method: "POST",
+      headers: authHeaders
+    });
+    const blockedCheckoutJson = await blockedCheckoutRes.json();
+    assert.strictEqual(blockedCheckoutRes.status, 400);
+    assert.match(blockedCheckoutJson.message, /FOUNDER_APPROVAL_REQUIRED_BEFORE_EXECUTION/);
+    console.log("✔ ECI-004 Gate: execute & checkout blocked before Founder approval");
+
+    // Founder approves proposal
+    const approveRes = await fetch(`${baseUrl}/pipeline/approve/${synthId}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...authHeaders },
+      body: JSON.stringify({ founderId: "founder_praveen", approvalNote: "Synthetic ECI-004 test" })
+    });
+    const approveJson = await approveRes.json();
+    assert.strictEqual(approveRes.status, 200);
+    assert.strictEqual(approveJson.data.proposal.status, "APPROVED");
+
+    // Execute & Checkout succeed after approval
+    const execRes = await fetch(`${baseUrl}/pipeline/execute/${synthId}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...authHeaders },
+      body: JSON.stringify({})
+    });
+    assert.strictEqual(execRes.status, 200);
+
+    const synthCheckRes = await fetch(`${baseUrl}/pipeline/checkout/${synthId}`, {
+      method: "POST",
+      headers: authHeaders
+    });
+    assert.strictEqual(synthCheckRes.status, 200);
+    console.log("✔ ECI-004 Gate: Founder approval unlocked execute & checkout");
+
+    // Invalid Razorpay webhook signature blocked
+    const rawWebhookBody = JSON.stringify({ event: "payment.captured", payload: { payment: { entity: { id: "pay_rzp_synth_001", amount: 499900 } } } });
+    const badSigRes = await fetch(`${baseUrl}/pipeline/verify-payment/${synthId}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...authHeaders },
+      body: JSON.stringify({
+        rawBody: rawWebhookBody,
+        razorpaySignature: "0".repeat(64),
+        amountINR: 4999
+      })
+    });
+    assert.strictEqual(badSigRes.status, 400);
+
+    // Valid Razorpay HMAC-SHA256 webhook signature accepted
+    const validSig = crypto
+      .createHmac("sha256", process.env.RAZORPAY_WEBHOOK_SECRET_TEST)
+      .update(rawWebhookBody)
+      .digest("hex");
+    const goodSigRes = await fetch(`${baseUrl}/pipeline/verify-payment/${synthId}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...authHeaders },
+      body: JSON.stringify({
+        rawBody: rawWebhookBody,
+        razorpaySignature: validSig,
+        paymentId: "pay_rzp_synth_001",
+        amountINR: 4999
+      })
+    });
+    const goodSigJson = await goodSigRes.json();
+    assert.strictEqual(goodSigRes.status, 200);
+    assert.strictEqual(goodSigJson.data.payment.verified, true);
+    assert.strictEqual(goodSigJson.data.payment.razorpayVerified, true);
+    console.log("✔ ECI-004 Gate: Razorpay HMAC webhook signature verification enforced");
+
+    // Delivery blocked before QA passes
+    const blockedDelivRes = await fetch(`${baseUrl}/pipeline/deliver/${synthId}`, {
+      method: "POST",
+      headers: authHeaders
+    });
+    const blockedDelivJson = await blockedDelivRes.json();
+    assert.strictEqual(blockedDelivRes.status, 400);
+    assert.match(blockedDelivJson.message, /DELIVERY_BLOCKED_QA_NOT_PASSED/);
+
+    // Failed QA keeps delivery blocked
+    const failQaRes = await fetch(`${baseUrl}/pipeline/qa/${synthId}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...authHeaders },
+      body: JSON.stringify({ passed: false, notes: "Missing checksum" })
+    });
+    assert.strictEqual(failQaRes.status, 400);
+
+    // Passing QA unlocks delivery
+    const passQaRes = await fetch(`${baseUrl}/pipeline/qa/${synthId}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...authHeaders },
+      body: JSON.stringify({ passed: true })
+    });
+    assert.strictEqual(passQaRes.status, 200);
+
+    const synthDelivRes = await fetch(`${baseUrl}/pipeline/deliver/${synthId}`, {
+      method: "POST",
+      headers: authHeaders
+    });
+    assert.strictEqual(synthDelivRes.status, 200);
+    console.log("✔ ECI-004 Gate: QA gate blocked delivery until QA passed");
+
+    // Verify synthetic revenue separation in metrics
+    const finalMetricsRes = await fetch(`${baseUrl}/pipeline/metrics`, { headers: authHeaders });
+    const finalMetricsJson = await finalMetricsRes.json();
+    assert.strictEqual(finalMetricsRes.status, 200);
+    assert.strictEqual(finalMetricsJson.data.actualRevenueReceivedINR, baselineActualRevenue);
+    assert.strictEqual(finalMetricsJson.data.syntheticTestRevenueINR, baselineSyntheticRevenue + 4999);
+    console.log("✔ ECI-004 Gate: syntheticTestRevenueINR strictly separated from actualRevenueReceivedINR");
 
     console.log("\nAll Revenue Pipeline HTTP Route Tests PASSED!");
   } finally {

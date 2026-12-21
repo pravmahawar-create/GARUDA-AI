@@ -154,6 +154,34 @@ router.post("/pipeline/propose/:id", (req, res) => {
   }
 });
 
+router.post("/pipeline/approve/:id", requireFounderContext, (req, res) => {
+  try {
+    const result = commercialPipelineService.approveProposal(req.params.id, req.body);
+    return res.json({ success: true, data: result });
+  } catch (error) {
+    return res.status(400).json({ success: false, message: error.message });
+  }
+});
+
+router.post("/pipeline/execute/:id", (req, res) => {
+  try {
+    const result = commercialPipelineService.executePlan(req.params.id, req.body);
+    return res.json({ success: true, data: result });
+  } catch (error) {
+    return res.status(400).json({ success: false, message: error.message });
+  }
+});
+
+router.post("/pipeline/qa/:id", (req, res) => {
+  try {
+    const result = commercialPipelineService.runQualityAssurance(req.params.id, req.body);
+    if (!result.success) return res.status(400).json({ success: false, data: result, message: "DELIVERY_BLOCKED_QA_NOT_PASSED" });
+    return res.json({ success: true, data: result });
+  } catch (error) {
+    return res.status(400).json({ success: false, message: error.message });
+  }
+});
+
 router.post("/pipeline/checkout/:id", (req, res) => {
   try {
     const result = commercialPipelineService.initiateCheckout(req.params.id);
@@ -175,7 +203,7 @@ router.post("/pipeline/verify-payment/:id", (req, res) => {
 
 router.post("/pipeline/deliver/:id", (req, res) => {
   try {
-    const result = commercialPipelineService.deliverProduct(req.params.id);
+    const result = commercialPipelineService.deliverProduct(req.params.id, req.body || {});
     return res.json({ success: true, data: result });
   } catch (error) {
     return res.status(400).json({ success: false, message: error.message });
