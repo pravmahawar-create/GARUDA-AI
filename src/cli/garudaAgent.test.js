@@ -1413,6 +1413,17 @@ test("generate_image tool schema is registered and validateImageMagicBytes rejec
 
   const validPng = validateImageMagicBytes(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00]), "image/png");
   assert.strictEqual(validPng.ok, true);
+
+  const emptyMimeTextErr = validateImageMagicBytes(Buffer.from("403 Forbidden", "utf8"), "");
+  assert.strictEqual(emptyMimeTextErr.ok, false, "Must reject plain text error when mimeType is empty");
+
+  const emptyMimeXmlErr = validateImageMagicBytes(Buffer.from('<?xml version="1.0"?><Error>AccessDenied</Error>', "utf8"), "");
+  assert.strictEqual(emptyMimeXmlErr.ok, false, "Must reject XML error when mimeType is empty");
+
+  const charsetBadPng = validateImageMagicBytes(Buffer.from("not-a-png", "utf8"), "image/png; charset=utf-8");
+  assert.strictEqual(charsetBadPng.ok, false, "Must strip charset parameter and reject invalid PNG bytes");
+
+  assert.strictEqual(ModelRouter.isTransientError(new Error("NVIDIA_HTTP_410: Gone timeout")), false, "HTTP 410 must never be treated as transient");
 });
 
 testAsync("executeSingleTool generate_image rejects fake error JPEG on disk and succeeds on valid PNG", async () => {

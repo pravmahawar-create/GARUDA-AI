@@ -261,7 +261,7 @@ class ModelRouter {
   static isTransientError(err) {
     const msg = String(err?.message || err || "");
     const name = String(err?.name || "");
-    if (/_HTTP_(400|401|402|403|404|429)/i.test(msg)) return false;
+    if (/_HTTP_(400|401|402|403|404|410|429)/i.test(msg)) return false;
     return (
       /_HTTP_(502|503|504)/i.test(msg) ||
       /\b(502|503|504)\b/.test(msg) ||
