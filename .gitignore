@@ -95,3 +95,5 @@ sessions/
 data/leads/social_*
 data/kuber/
 output/
+
+external-tools/

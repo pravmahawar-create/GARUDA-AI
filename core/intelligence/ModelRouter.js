@@ -60,6 +60,7 @@ const PROVIDERS = {
   CEREBRAS: "cerebras",
   CLOUDFLARE: "cloudflare",
   NVIDIA: "nvidia",
+  OPENROUTER: "openrouter",
   OLLAMA: "ollama",
   CLAUDE: "anthropic",
   OPENAI: "openai",
@@ -67,10 +68,10 @@ const PROVIDERS = {
 };
 
 const TASK_COMPLEXITY_ROUTING = {
-  ARCHITECTURAL_REASONING: ["gemini", "groq", "nvidia", "anthropic", "openai", "cerebras", "cloudflare", "ollama"],
-  CODE_GENERATION: ["gemini", "groq", "nvidia", "anthropic", "openai", "cerebras", "cloudflare", "ollama"],
-  FAST_HEURISTICS: ["groq", "gemini", "cloudflare", "cerebras", "nvidia", "ollama", "local_inference"],
-  ROUTINE_ROUTING: ["gemini", "cloudflare", "groq", "cerebras", "ollama", "local_inference"]
+  ARCHITECTURAL_REASONING: ["gemini", "groq", "nvidia", "openrouter", "anthropic", "openai", "cerebras", "cloudflare", "ollama"],
+  CODE_GENERATION: ["gemini", "groq", "nvidia", "openrouter", "anthropic", "openai", "cerebras", "cloudflare", "ollama"],
+  FAST_HEURISTICS: ["groq", "gemini", "cloudflare", "openrouter", "cerebras", "nvidia", "ollama", "local_inference"],
+  ROUTINE_ROUTING: ["gemini", "cloudflare", "groq", "openrouter", "cerebras", "ollama", "local_inference"]
 };
 
 const MODEL_TIERS = {
@@ -103,6 +104,12 @@ const MODEL_TIERS = {
     CODE_GENERATION: "qwen/qwen4-35b-a3b",
     FAST_HEURISTICS: "nvidia/nemotron-3.5-lightning-30b-a3b",
     ROUTINE_ROUTING: "nvidia/nemotron-3.5-lightning-30b-a3b"
+  },
+  openrouter: {
+    ARCHITECTURAL_REASONING: process.env.OPENROUTER_MODEL || "meta-llama/llama-3.3-70b-instruct:free",
+    CODE_GENERATION: process.env.OPENROUTER_MODEL || "qwen/qwen-2.5-coder-32b-instruct:free",
+    FAST_HEURISTICS: process.env.OPENROUTER_MODEL || "google/gemma-3-27b-it:free",
+    ROUTINE_ROUTING: process.env.OPENROUTER_MODEL || "google/gemma-3-27b-it:free"
   },
   ollama: {
     ARCHITECTURAL_REASONING: process.env.OLLAMA_MODEL || process.env.GARUDA_OLLAMA_MODEL || "qwen2.5:32b",
@@ -142,6 +149,12 @@ const MODEL_FALLBACK_TIERS = {
     CODE_GENERATION: ["qwen/qwen4-35b-a3b", "nvidia/nemotron-3.5-lightning-30b-a3b", "nvidia/nemotron-3-ultra-550b-a55b"],
     FAST_HEURISTICS: ["nvidia/nemotron-3.5-lightning-30b-a3b", "google/gemma-3-12b-it"],
     ROUTINE_ROUTING: ["nvidia/nemotron-3.5-lightning-30b-a3b", "google/gemma-3-12b-it"]
+  },
+  openrouter: {
+    ARCHITECTURAL_REASONING: ["meta-llama/llama-3.3-70b-instruct:free", "qwen/qwen-2.5-coder-32b-instruct:free", "google/gemma-3-27b-it:free"],
+    CODE_GENERATION: ["qwen/qwen-2.5-coder-32b-instruct:free", "meta-llama/llama-3.3-70b-instruct:free", "google/gemma-3-27b-it:free"],
+    FAST_HEURISTICS: ["google/gemma-3-27b-it:free", "meta-llama/llama-3.3-70b-instruct:free"],
+    ROUTINE_ROUTING: ["google/gemma-3-27b-it:free", "meta-llama/llama-3.3-70b-instruct:free"]
   },
   cerebras: {
     ARCHITECTURAL_REASONING: ["gpt-oss-120b", "qwen-3.8-27b", "llama-3.3-70b"],
@@ -183,7 +196,8 @@ const ENV_KEYS_TO_CHECK = [
   "OPENAI_API_KEY",
   "ANTHROPIC_API_KEY",
   "CLOUDFLARE_API_TOKEN",
-  "CLOUDFLARE_ACCOUNT_ID"
+  "CLOUDFLARE_ACCOUNT_ID",
+  "OPENROUTER_API_KEY"
 ];
 
 function loadRootEnvIfNeeded() {
@@ -936,6 +950,26 @@ class ModelRouter {
           taskType,
           costPerMillionUSD: 0
         })
+    });
+
+    this.registerAdapter("openrouter", {
+      name: "OpenRouter / LiteLLM Free-Tier Aggregator",
+      isAvailable: () => !this.offlineMode && process.env.GARUDA_OFFLINE_MODE !== "true" && Boolean(process.env.OPENROUTER_API_KEY || process.env.LITELLM_BASE_URL || process.env.ONE_API_BASE_URL),
+      execute: ({ prompt, messages = null, tools = null, context = {}, taskType = "FAST_HEURISTICS", preferredProvider = null }) => {
+        const base = String(process.env.LITELLM_BASE_URL || process.env.ONE_API_BASE_URL || "https://openrouter.ai/api/v1").replace(/\/+$/, "");
+        return this.executeOpenAICompatible({
+          providerKey: "openrouter",
+          endpoint: `${base}/chat/completions`,
+          apiKey: process.env.OPENROUTER_API_KEY || process.env.LITELLM_API_KEY || process.env.ONE_API_KEY || "",
+          model: this.resolveModel("openrouter", taskType, context, preferredProvider),
+          prompt,
+          messages,
+          tools,
+          context,
+          taskType,
+          costPerMillionUSD: 0
+        });
+      }
     });
 
     this.registerAdapter("cloudflare", {
