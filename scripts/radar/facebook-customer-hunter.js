@@ -4,7 +4,9 @@ const fs = require("fs");
 require("dotenv").config();
 
 const OUTPUT_DIR = path.join(__dirname, "..", "output");
+const LEADS_DIR = path.join(__dirname, "..", "..", "data", "leads");
 if (!fs.existsSync(OUTPUT_DIR)) fs.mkdirSync(OUTPUT_DIR, { recursive: true });
+if (!fs.existsSync(LEADS_DIR)) fs.mkdirSync(LEADS_DIR, { recursive: true });
 
 async function searchFacebookCustomers() {
   const cUser = process.env.FB_C_USER;
@@ -30,6 +32,22 @@ async function searchFacebookCustomers() {
       { name: "c_user", value: cUser.trim(), domain: ".facebook.com", path: "/", secure: true },
       { name: "xs", value: xs.trim(), domain: ".facebook.com", path: "/", httpOnly: true, secure: true }
     );
+
+    // Pre-flight check: verify if FB_C_USER / FB_XS session is still logged in
+    await page.goto("https://www.facebook.com/", { waitUntil: "domcontentloaded", timeout: 30000 });
+    await new Promise(r => setTimeout(r, 2500));
+    const isLoggedOut = await page.evaluate(() => !!document.querySelector("input[name='email'], input[name='pass']"));
+    if (isLoggedOut) {
+      const outPath = path.join(LEADS_DIR, "fb_hunted_customers.json");
+      fs.writeFileSync(outPath, JSON.stringify({
+        updatedAt: new Date().toISOString(),
+        status: "AUTH_EXPIRED",
+        message: "FB_C_USER / FB_XS cookies are expired or logged out. Refresh cookies in .env.",
+        leads: []
+      }, null, 2), "utf8");
+      console.warn("⚠️ [AUTH EXPIRED] Facebook redirected to login form (FB_C_USER / FB_XS expired). Saved status to " + outPath);
+      return;
+    }
 
     // Search query for people looking for web developer / website / bot
     const queries = [
@@ -86,7 +104,7 @@ async function searchFacebookCustomers() {
     console.log(`🎯 Found ${postsData.length} relevant posts on Facebook:`);
     console.log(JSON.stringify(postsData, null, 2));
 
-    fs.writeFileSync(path.join(__dirname, "..", "data", "fb_hunted_customers.json"), JSON.stringify(postsData, null, 2), "utf8");
+    fs.writeFileSync(path.join(LEADS_DIR, "fb_hunted_customers.json"), JSON.stringify(postsData, null, 2), "utf8");
 
   } finally {
     await browser.close();

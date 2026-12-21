@@ -141,7 +141,7 @@ function parseRssXml(xml, subreddit) {
 function searchSerper(query) {
   return new Promise((resolve) => {
     if (!SERPER_API_KEY) return resolve([]);
-    const postData = JSON.stringify({ q: query, num: 10, gl: "us", hl: "en" });
+    const postData = JSON.stringify({ q: query, num: 10, gl: "us", hl: "en", tbs: "qdr:w" });
     const options = {
       hostname: "google.serper.dev",
       path: "/search",
@@ -210,9 +210,24 @@ async function runRedditHybridHunter() {
 
   // 2. Fetch via Serper Google Search for deep recent hiring posts
   const searchQueries = [
-    'site:reddit.com/r/forhire "[HIRING]" ("developer" OR "automation" OR "web app")',
-    'site:reddit.com/r/freelance_forhire "[Hiring]" ("developer" OR "programmer" OR "engineer")',
-    'site:reddit.com/r/hiring "[Hiring]" ("fullstack" OR "backend" OR "frontend" OR "AI")'
+    'site:reddit.com/r/forhire intitle:hiring -intitle:"for hire" ("developer" OR "automation" OR "web app" OR "whatsapp" OR "bot" OR "react" OR "nextjs")',
+    'site:reddit.com/r/freelance_forhire intitle:hiring -intitle:"for hire" ("developer" OR "programmer" OR "react" OR "nextjs" OR "automation" OR "api")',
+    'site:reddit.com/r/hiring intitle:hiring -intitle:"for hire" ("fullstack" OR "backend" OR "frontend" OR "AI" OR "automation" OR "developer" OR "react")',
+    'site:reddit.com/r/jobbit intitle:hiring -intitle:"for hire" ("developer" OR "react" OR "node" OR "python" OR "automation" OR "bot" OR "web")'
+  ];
+
+  const techKeywords = [
+    "developer", "engineer", "engineering", "programmer", "react", "next.js", "nextjs", "node", "nodejs",
+    "python", "fullstack", "full-stack", "full stack", "frontend", "front-end", "backend",
+    "back-end", "web app", "webapp", "website", "web", "mobile app", "app", "flutter", "automation",
+    "api", "software", "ai", "bot", "chatbot", "whatsapp", "mvp", "saas", "scraper",
+    "scraping", "dashboard", "database", "supabase", "devops", "qa", "typescript", "javascript",
+    "bug", "wordpress", "shopify", "script", "tech"
+  ];
+  const nonTechOrAggregatorExclusions = [
+    "personal assistant", "virtual assistant", "market research", "salesmen", "salesman",
+    "cold caller", "appointment setter", "data entry", "i made a list of", "remote jobs posted",
+    "video editor", "graphic designer", "copywriter", "social media manager"
   ];
 
   for (const sq of searchQueries) {
@@ -220,28 +235,34 @@ async function runRedditHybridHunter() {
     const organic = await searchSerper(sq);
     for (const r of organic) {
       const titleLower = (r.title || "").toLowerCase();
+      const postUrl = r.link || "";
+      const isRealRedditPost = /^https?:\/\/(www\.|old\.)?reddit\.com\/r\/[^/]+\/comments\//i.test(postUrl);
       const isHiring = titleLower.includes("[hiring]") || titleLower.startsWith("hiring");
-      const isForHire = titleLower.includes("[for hire]") || titleLower.includes("[forhire]");
+      const isForHire = titleLower.includes("[for hire]") || titleLower.includes("[forhire]") || titleLower.startsWith("for hire") || /\bfor\s*hire\b/i.test(titleLower);
+      const isTechTitle = techKeywords.some((kw) => titleLower.includes(kw));
+      const isExcluded = nonTechOrAggregatorExclusions.some((ex) => titleLower.includes(ex));
 
-      if (isHiring && !isForHire) {
+      if (isRealRedditPost && isHiring && !isForHire && isTechTitle && !isExcluded) {
         // Extract author from Reddit URL or snippet
-        const authorMatch = r.snippet.match(/by\s+([a-zA-Z0-9_-]+)/i) || r.title.match(/by\s+([a-zA-Z0-9_-]+)/i);
-        const author = authorMatch ? authorMatch[1] : "client";
-        const directDmUrl = author !== "client" 
-          ? `https://www.reddit.com/message/compose/?to=${author}&subject=${encodeURIComponent("Regarding: " + r.title.slice(0, 50))}`
+        const authorMatch = r.snippet.match(/by\s+u\/([a-zA-Z0-9_-]+)/i) || 
+                            r.snippet.match(/posted\s+by\s+([a-zA-Z0-9_-]+)/i) ||
+                            r.snippet.match(/u\/([a-zA-Z0-9_-]+)/i);
+        const author = authorMatch ? authorMatch[1] : null;
+        const directDmUrl = author 
+          ? `https://chat.reddit.com/user/${author}`
           : r.link;
 
         allBuyers.push({
           source: "Google Deep Radar",
           title: r.title,
-          author,
-          authorProfile: author !== "client" ? `https://www.reddit.com/user/${author}` : r.link,
+          author: author || "Reddit User (Open Thread)",
+          authorProfile: author ? `https://www.reddit.com/user/${author}` : r.link,
           directDmUrl,
           postUrl: r.link,
           budgetSignal: r.snippet.match(/\$\d+[\d,]*/)?.[0] || "Standard Project Rate",
           postedAt: r.date || "Recent",
           snippet: r.snippet,
-          actionStrategy: generateAuthorityStrategy(r.title, r.snippet, author)
+          actionStrategy: generateAuthorityStrategy(r.title, r.snippet, author || "there")
         });
       }
     }
