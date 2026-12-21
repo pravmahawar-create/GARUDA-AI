@@ -106,10 +106,10 @@ const MODEL_TIERS = {
     ROUTINE_ROUTING: "nvidia/nemotron-3.5-lightning-30b-a3b"
   },
   openrouter: {
-    ARCHITECTURAL_REASONING: process.env.OPENROUTER_MODEL || "meta-llama/llama-3.3-70b-instruct:free",
-    CODE_GENERATION: process.env.OPENROUTER_MODEL || "qwen/qwen-2.5-coder-32b-instruct:free",
-    FAST_HEURISTICS: process.env.OPENROUTER_MODEL || "google/gemma-3-27b-it:free",
-    ROUTINE_ROUTING: process.env.OPENROUTER_MODEL || "google/gemma-3-27b-it:free"
+    ARCHITECTURAL_REASONING: process.env.OPENROUTER_MODEL || "nvidia/nemotron-3-ultra-550b-a55b:free",
+    CODE_GENERATION: process.env.OPENROUTER_MODEL || "google/gemma-4-31b-it:free",
+    FAST_HEURISTICS: process.env.OPENROUTER_MODEL || "nvidia/nemotron-3.5-lightning:free",
+    ROUTINE_ROUTING: process.env.OPENROUTER_MODEL || "openrouter/free"
   },
   ollama: {
     ARCHITECTURAL_REASONING: process.env.OLLAMA_MODEL || process.env.GARUDA_OLLAMA_MODEL || "qwen2.5:32b",
@@ -151,10 +151,10 @@ const MODEL_FALLBACK_TIERS = {
     ROUTINE_ROUTING: ["nvidia/nemotron-3.5-lightning-30b-a3b", "google/gemma-3-12b-it"]
   },
   openrouter: {
-    ARCHITECTURAL_REASONING: ["meta-llama/llama-3.3-70b-instruct:free", "qwen/qwen-2.5-coder-32b-instruct:free", "google/gemma-3-27b-it:free"],
-    CODE_GENERATION: ["qwen/qwen-2.5-coder-32b-instruct:free", "meta-llama/llama-3.3-70b-instruct:free", "google/gemma-3-27b-it:free"],
-    FAST_HEURISTICS: ["google/gemma-3-27b-it:free", "meta-llama/llama-3.3-70b-instruct:free"],
-    ROUTINE_ROUTING: ["google/gemma-3-27b-it:free", "meta-llama/llama-3.3-70b-instruct:free"]
+    ARCHITECTURAL_REASONING: ["nvidia/nemotron-3-ultra-550b-a55b:free", "google/gemma-4-31b-it:free", "openrouter/free"],
+    CODE_GENERATION: ["google/gemma-4-31b-it:free", "nvidia/nemotron-3-ultra-550b-a55b:free", "openrouter/free"],
+    FAST_HEURISTICS: ["nvidia/nemotron-3.5-lightning:free", "google/gemma-4-26b-a4b-it:free", "openrouter/free"],
+    ROUTINE_ROUTING: ["openrouter/free", "nvidia/nemotron-3.5-lightning:free", "google/gemma-4-26b-a4b-it:free"]
   },
   cerebras: {
     ARCHITECTURAL_REASONING: ["gpt-oss-120b", "qwen-3.8-27b", "llama-3.3-70b"],
