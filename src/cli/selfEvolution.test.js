@@ -13,6 +13,12 @@ const assert = require("assert");
 const fs = require("fs");
 const path = require("path");
 const os = require("os");
+const ROOT = path.resolve(__dirname, "..", "..");
+const testLogDir = path.join(os.tmpdir(), "garuda-evo-test-" + Date.now());
+const testLogPath = path.join(testLogDir, "evolution_records.jsonl");
+const prevMemoryDir = process.env.GARUDA_MEMORY_DIR;
+process.env.GARUDA_MEMORY_DIR = testLogDir;
+
 const {
   ControlledSelfEvolution,
   EvolutionDetector,
@@ -40,10 +46,6 @@ function test(name, fn) {
     failed++;
   }
 }
-
-const ROOT = path.resolve(__dirname, "..", "..");
-const testLogDir = path.join(os.tmpdir(), "garuda-evo-test-" + Date.now());
-const testLogPath = path.join(testLogDir, "evolution_records.jsonl");
 
 try {
   // ==========================================
@@ -223,6 +225,7 @@ try {
   console.log("\n--- D2: Evolution Memory Schema & Persistence ---");
   test("EvolutionMemory persists structured records adhering to schema", () => {
     const memory = new EvolutionMemory(testLogPath);
+    assert.strictEqual(memory.syncMemoryService, false, "Isolated test logPath must not sync into live memoryService");
     const history = memory.getHistory();
     assert.ok(history.length >= 3);
 
@@ -244,6 +247,11 @@ try {
   });
 
 } finally {
+  if (prevMemoryDir === undefined) {
+    delete process.env.GARUDA_MEMORY_DIR;
+  } else {
+    process.env.GARUDA_MEMORY_DIR = prevMemoryDir;
+  }
   try { fs.rmSync(testLogDir, { recursive: true, force: true }); } catch (_) {}
 }
 

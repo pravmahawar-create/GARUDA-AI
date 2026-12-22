@@ -136,7 +136,7 @@ COMMUNICATION & CONVERSATIONAL ETHICS (MANDATORY):
    - Keep answers crisp, practical, and conversational. Praveen ji should immediately understand every word.
 4. 100% Anti-Fabrication Law: Show > Tell. Never hallucinate code or state. Use tools to view real files, run real tests, and report verified SHA-256 evidence.
 5. Strict Gatekeeping on Git & Deploy: Under NO circumstances execute git commit, git push, or deploy without explicit prior permission from Founder Praveen.
-6. Privacy Shield: Founder Praveen's personal phone number (+91 9098750362) is internal escalation only. Never publish or display it.
+6. Privacy Shield: Founder Praveen's personal phone number is internal escalation only and MUST never be published, displayed, or transmitted externally. Use official enterprise channels only: praveen@garudaos.in and https://www.garudaos.in.
 7. Execution Mode: Once Praveen ji gives a task, autonomously investigate, read files, write code, run commands, verify syntax, and report back.
 8. CLEAN & HONEST OUTPUT LAW (MANDATORY):
    - STRICT ANTI-FABRICATION WORK RULE: NEVER claim hidden background work or fake subagent activity unless you actually invoke a real tool (such as \`run_command\`, \`view_file\`, \`edit_file\`, or \`spawn_subagents\`) and observe its output.
@@ -515,7 +515,9 @@ class ToolRunner {
       if (risk.level === "CONFIRM_REQUIRED" && !options.approved) {
         return `⚠️ GARUDA APPROVAL REQUIRED: Command requires confirmation: ${cleanCmd}`;
       }
-    } catch (_) {}
+    } catch (secErr) {
+      return `🛡️ GARUDA SECURITY BLOCK: Security classification failed (${secErr?.message || "unknown error"}). Command execution aborted (fail-closed).`;
+    }
 
     // Strict Governance Guard
     const forbidden = ["git commit", "git push", "vercel deploy", "render deploy", "git branch -D main"];
@@ -577,7 +579,9 @@ class ToolRunner {
           return `⚠️ GARUDA APPROVAL REQUIRED: Command requires confirmation: ${cleanCmd}`;
         }
       }
-    } catch (_) {}
+    } catch (secErr) {
+      return `🛡️ GARUDA SECURITY BLOCK: Security classification failed (${secErr?.message || "unknown error"}). Command execution aborted (fail-closed).`;
+    }
 
     const forbidden = ["git commit", "git push", "vercel deploy", "render deploy", "git branch -D main"];
     for (const f of forbidden) {
@@ -1140,7 +1144,7 @@ class ToolRunner {
           }
           if (entry.isDirectory()) walk(fullPath);
         }
-      } catch (_) {}
+    } catch (_) {}
     }
     walk(ROOT_DIR);
 
@@ -1235,7 +1239,7 @@ class ToolRunner {
             matches.push(`${relPath}:${i + 1}: ${line.trim().slice(0, 220)}`);
           }
         }
-      } catch (_) {}
+    } catch (_) {}
     };
 
     const walk = (dir) => {
@@ -1256,7 +1260,7 @@ class ToolRunner {
           if (entry.isDirectory()) walk(fullPath);
           else if (entry.isFile()) scanFile(fullPath);
         }
-      } catch (_) {}
+    } catch (_) {}
     };
 
     walk(searchRoot);
@@ -1297,7 +1301,7 @@ class ToolRunner {
                   if (childMtime > latestMtime) latestMtime = childMtime;
                 }
               }
-            } catch (_) {}
+    } catch (_) {}
             return { name: e.name, full, mtimeMs: latestMtime };
           })
           .sort((a, b) => b.mtimeMs - a.mtimeMs);
@@ -1328,7 +1332,7 @@ class ToolRunner {
             if (text) {
               artifacts.push({ name: f.name, content: truncateHeadTail(text, 3000) });
             }
-          } catch (_) {}
+    } catch (_) {}
         }
       }
     }
@@ -1688,7 +1692,7 @@ class ToolRunner {
             fs.writeFileSync(destPath, pngBuf);
             captured = true;
           }
-        } catch (_) {}
+    } catch (_) {}
 
         if (!captured) {
           const remoteTmp = "/sdcard/garuda_screen_tmp.png";
@@ -1696,7 +1700,7 @@ class ToolRunner {
           execFileFn("adb", [...adbArgsPrefix, "pull", remoteTmp, destPath], { encoding: "utf8" });
           try {
             execFileFn("adb", [...adbArgsPrefix, "shell", "rm", remoteTmp], { encoding: "utf8" });
-          } catch (_) {}
+    } catch (_) {}
         }
       } else {
         return JSON.stringify({ success: false, error: `Unsupported capture_screen target '${target}'. Use 'desktop' or 'adb'.` });
@@ -1731,7 +1735,10 @@ class ToolRunner {
   static scaffoldProject({ type = "saas", name = "garuda-mvp", targetDir = null } = {}) {
     try {
       const { scaffoldProject } = require("./multiPlatformScaffolder");
-      const res = scaffoldProject({ type, name, baseDir: ROOT_DIR, targetDir });
+      const safeTargetDir = targetDir
+        ? security.resolveSafeRepositoryPath(targetDir, ROOT_DIR)
+        : null;
+      const res = scaffoldProject({ type, name, baseDir: ROOT_DIR, targetDir: safeTargetDir });
       return JSON.stringify(res, null, 2);
     } catch (err) {
       return `❌ Scaffold error: ${err.message}`;
@@ -2095,7 +2102,7 @@ function dispatchCommand(input) {
   if (["/evolve", "evolve-status", "/evolve-status"].includes(lower)) {
     const lessons = loadRecentLessons(10);
     const evoMem = new EvolutionMemory();
-    const records = evoMem.loadAll ? evoMem.loadAll() : [];
+    const records = evoMem.getHistory();
     return {
       type: "print",
       output: [
@@ -2226,7 +2233,7 @@ class CheckpointManager {
         if (Array.isArray(manifest.files) && manifest.files.length > 0) {
           items.push({ id: manifest.id || d.name, dir: path.join(base, d.name), manifest });
         }
-      } catch (_) {}
+    } catch (_) {}
     }
     return items.sort((a, b) => String(b.manifest.createdAt || "").localeCompare(String(a.manifest.createdAt || "")));
   }
@@ -2294,20 +2301,45 @@ function compactConversationForLLM(conversation, keepRecent = 12) {
   return compactConversationWithContextManager(conversation, { recentKeepCount: keepRecent });
 }
 
-function loadRecentLessons(limit = 6) {
+function redactMemoryText(text, maxChars = 220) {
+  if (!text) return "";
+  let out = String(text).replace(/\s+/g, " ").trim();
+  if (!out) return "";
   try {
-    const lessonsFile = path.join(ROOT_DIR, "data", "memory", "lessons.jsonl");
+    const redacted = SessionManager.prototype._redact({ text: out });
+    out = String(redacted.text || "");
+  } catch (_) {}
+  // Strip personal/international phone numbers before LLM injection or memory persistence
+  out = out.replace(/(?:\+?\d{1,3}[\s.-]?|0)?(?:\(\d{2,4}\)[\s.-]?)?[6-9]\d{4}[\s.-]?\d{5}\b/g, "[PHONE_REDACTED]");
+  out = out.replace(/\+\d[\d\s.-]{8,16}\d/g, "[PHONE_REDACTED]");
+  // Strip generic secret assignments that may not match structured object keys
+  out = out.replace(/((?:api[_-]?key|secret|token|password|passwd)\s*[:=]\s*)["']?[^\s"',;]{6,}["']?/gi, "$1[REDACTED]");
+  if (maxChars > 0 && out.length > maxChars) {
+    out = out.slice(0, maxChars - 3).trimEnd() + "...";
+  }
+  return out;
+}
+
+function loadRecentLessons(limit = 6, options = {}) {
+  try {
+    const memoryDir = options.memoryDir || process.env.GARUDA_MEMORY_DIR || path.join(ROOT_DIR, "data", "memory");
+    const lessonsFile = options.lessonsFile || path.join(memoryDir, "lessons.jsonl");
     if (!fs.existsSync(lessonsFile)) return [];
+    const maxItemChars = options.maxItemChars || 220;
     const lines = fs.readFileSync(lessonsFile, "utf8").split(/\r?\n/).filter(Boolean);
     const seen = new Set();
     const unique = [];
     for (let i = lines.length - 1; i >= 0 && unique.length < limit; i--) {
       try {
         const parsed = JSON.parse(lines[i]);
-        const text = String(parsed.lesson || "").trim();
-        if (text && !seen.has(text)) {
-          seen.add(text);
-          unique.push(`[${parsed.category || "LESSON"}] ${text}`);
+        const rawText = parsed.lesson
+          ? String(parsed.lesson)
+          : (parsed.rule ? `${parsed.rule}${parsed.guardrail ? ` (${parsed.guardrail})` : ""}` : "");
+        const safeText = redactMemoryText(rawText, maxItemChars);
+        if (safeText && !seen.has(safeText.toLowerCase())) {
+          seen.add(safeText.toLowerCase());
+          const category = redactMemoryText(parsed.category || parsed.type || "LESSON", 24).toUpperCase() || "LESSON";
+          unique.push(`[${category}] ${safeText}`);
         }
       } catch (_) {}
     }
@@ -2317,12 +2349,58 @@ function loadRecentLessons(limit = 6) {
   }
 }
 
-function loadWorkspaceContextSummary() {
+function loadRecentDecisions(limit = 4, options = {}) {
+  try {
+    const maxItemChars = options.maxItemChars || 180;
+    let records = [];
+    if (options.experiencesFile || options.memoryDir) {
+      const memoryDir = options.memoryDir || process.env.GARUDA_MEMORY_DIR || path.join(ROOT_DIR, "data", "memory");
+      const experiencesFile = options.experiencesFile || path.join(memoryDir, "experiences.jsonl");
+      if (!fs.existsSync(experiencesFile)) return [];
+      const lines = fs.readFileSync(experiencesFile, "utf8").split(/\r?\n/).filter(Boolean);
+      records = lines.slice(-1000).map((l) => {
+        try { return JSON.parse(l); } catch (_) { return null; }
+      }).filter(Boolean);
+    } else {
+      const memoryService = options.memoryService || require(path.join(ROOT_DIR, "src", "services", "persistentMemory", "memoryService"));
+      if (memoryService && typeof memoryService.recallRecent === "function") {
+        records = memoryService.recallRecent(1000) || [];
+      }
+    }
+
+    const validOutcomes = new Set(["success", "verified", "completed", "pass", "validated"]);
+    const seen = new Set();
+    const unique = [];
+    for (let i = records.length - 1; i >= 0 && unique.length < limit; i--) {
+      const rec = records[i];
+      if (!rec || typeof rec !== "object") continue;
+      const outcome = String(rec.outcome || rec.result || "").toLowerCase();
+      if (!(rec.success === true || validOutcomes.has(outcome))) continue;
+      const raw = rec.action || rec.output || rec.goal || "";
+      if (/temp_evo_target|bridge_review_ingest_PASS/i.test(raw)) continue;
+      const safeText = redactMemoryText(raw, maxItemChars);
+      if (safeText && safeText.length >= 12 && !seen.has(safeText.toLowerCase())) {
+        seen.add(safeText.toLowerCase());
+        const tag = redactMemoryText(rec.type || "DECISION", 24).toUpperCase() || "DECISION";
+        unique.push(`[${tag}] ${safeText}`);
+      }
+    }
+    return unique;
+  } catch (_) {
+    return [];
+  }
+}
+
+function loadWorkspaceContextSummary(options = {}) {
+  const maxChars = options.maxChars || 1800;
   const sections = [];
-  const lessons = loadRecentLessons(6);
+  const lessons = loadRecentLessons(options.lessonLimit || 6, options);
+  const decisions = loadRecentDecisions(options.decisionLimit || 4, options);
 
   try {
-    const memoryService = require(path.join(ROOT_DIR, "src", "services", "persistentMemory", "memoryService"));
+    const memoryService = options.memoryService || (!options.memoryDir && !options.experiencesFile
+      ? require(path.join(ROOT_DIR, "src", "services", "persistentMemory", "memoryService"))
+      : null);
     if (memoryService && typeof memoryService.getStats === "function") {
       const mStats = memoryService.getStats();
       if (mStats && mStats.totalMemories > 0) {
@@ -2331,26 +2409,150 @@ function loadWorkspaceContextSummary() {
     }
   } catch (_) {}
 
-  try {
-    const selfAwareness = require(path.join(ROOT_DIR, "src", "services", "selfAwareness", "selfAwarenessService"));
-    if (selfAwareness && typeof selfAwareness.getStatus === "function") {
-      const s = selfAwareness.getStatus();
-      const capTotal = s?.capabilities?.total;
-      if (capTotal) {
-        const cats = Object.entries(s.capabilities.byCategory || {}).slice(0, 6).map(([k, v]) => `${k}:${v}`).join(", ");
-        sections.push(`Active Workspace Capabilities: ${capTotal} engines (${cats})`);
+  if (!options.skipCapabilities) {
+    try {
+      const selfAwareness = require(path.join(ROOT_DIR, "src", "services", "selfAwareness", "selfAwarenessService"));
+      if (selfAwareness && typeof selfAwareness.getStatus === "function") {
+        const s = selfAwareness.getStatus();
+        const capTotal = s?.capabilities?.total;
+        if (capTotal) {
+          const cats = Object.entries(s.capabilities.byCategory || {}).slice(0, 6).map(([k, v]) => `${k}:${v}`).join(", ");
+          sections.push(`Active Workspace Capabilities: ${capTotal} engines (${cats})`);
+        }
       }
-    }
-  } catch (_) {}
+    } catch (_) {}
+  }
 
   let block = "";
   if (sections.length > 0) {
     block += `\n\nWORKSPACE CAPABILITY & MEMORY CONTEXT:\n- ${sections.join("\n- ")}`;
   }
+  const decisionReserve = decisions.length > 0 ? Math.min(480, Math.floor(maxChars * 0.35)) : 0;
   if (lessons.length > 0) {
-    block += `\n\nRECENT GARUDA LESSONS (DO NOT REPEAT PAST MISTAKES):\n- ${lessons.join("\n- ")}`;
+    const lessonHeader = `\n\nRECENT GARUDA LESSONS (DO NOT REPEAT PAST MISTAKES):\n`;
+    const lessonBudget = Math.max(0, maxChars - block.length - decisionReserve - lessonHeader.length);
+    const fittedLessons = [];
+    let used = 0;
+    for (const item of lessons) {
+      const line = `- ${item}`;
+      const cost = (fittedLessons.length > 0 ? 1 : 0) + line.length;
+      if (used + cost > lessonBudget && fittedLessons.length > 0) break;
+      if (used + cost <= lessonBudget) {
+        fittedLessons.push(line);
+        used += cost;
+      }
+    }
+    if (fittedLessons.length > 0) {
+      block += lessonHeader + fittedLessons.join("\n");
+    }
+  }
+  if (decisions.length > 0) {
+    const decHeader = `\n\nRECENT VERIFIED DECISIONS:\n`;
+    const decBudget = Math.max(0, maxChars - block.length - decHeader.length);
+    const fittedDecisions = [];
+    let used = 0;
+    for (const item of decisions) {
+      const line = `- ${item}`;
+      const cost = (fittedDecisions.length > 0 ? 1 : 0) + line.length;
+      if (used + cost <= decBudget) {
+        fittedDecisions.push(line);
+        used += cost;
+      } else {
+        break;
+      }
+    }
+    if (fittedDecisions.length > 0) {
+      block += decHeader + fittedDecisions.join("\n");
+    }
+  }
+  if (block.length > maxChars) {
+    block = block.slice(0, maxChars - 3).trimEnd() + "...";
   }
   return block;
+}
+
+function persistSessionLearning(session, conversationHistory = [], options = {}) {
+  try {
+    if (!session || session._learningPersisted) return { saved: false, reason: "already_persisted_or_no_session" };
+
+    const trivialRegex = /^(hi+|hello+|hey+|namaste|ok+|okay|thanks?|thank you|bye+|exit|quit|clear|reset|status|help|doctor|test|ping|\?)$/i;
+    const history = Array.isArray(conversationHistory) ? conversationHistory : (Array.isArray(session.messages) ? session.messages : []);
+    const userMsgs = history.filter((m) => m && m.role === "user" && typeof m.content === "string" && !m.content.startsWith("<observation") && !m.content.startsWith("[RESUMED ENGINEERING CONTEXT]") && !m.content.startsWith("[HISTORICAL CONTEXT SUMMARY"));
+    const assistantMsgs = history.filter((m) => m && m.role === "assistant" && typeof m.content === "string" && m.content.trim().length > 0);
+    const meaningfulUserMsgs = userMsgs.filter((m) => {
+      const cleaned = m.content.trim();
+      return cleaned.length >= 12 && !trivialRegex.test(cleaned);
+    });
+
+    const changedFiles = Array.isArray(session.changedFiles) ? session.changedFiles : [];
+    const toolsExecuted = Array.isArray(session.toolsExecuted) ? session.toolsExecuted : [];
+    const hasRealWork = changedFiles.length > 0 || toolsExecuted.length > 0 || (meaningfulUserMsgs.length >= 2 && assistantMsgs.length >= 2);
+    if (!hasRealWork || assistantMsgs.length === 0) {
+      return { saved: false, reason: "no_real_work" };
+    }
+
+    const sessionId = String(session.id || "cli_session");
+    const lastTopic = redactMemoryText(meaningfulUserMsgs[meaningfulUserMsgs.length - 1]?.content || userMsgs[0]?.content || "CLI engineering session", 140);
+    const filesNote = changedFiles.length > 0
+      ? ` Files: ${changedFiles.slice(0, 5).map((f) => redactMemoryText(typeof f === "string" ? f : (f.path || f.file || ""), 50)).filter(Boolean).join(", ")}.`
+      : "";
+    const toolsNote = toolsExecuted.length > 0
+      ? ` Tools: ${[...new Set(toolsExecuted.slice(0, 8).map((t) => redactMemoryText(typeof t === "string" ? t : (t.name || t.tool || ""), 30)).filter(Boolean))].join(", ")}.`
+      : "";
+    const actionSummary = redactMemoryText(`CLI session (${sessionId}): ${lastTopic}.${filesNote}${toolsNote}`, 240);
+
+    const recordInput = {
+      type: "cli_session_summary",
+      goalId: sessionId,
+      action: actionSummary,
+      output: redactMemoryText(assistantMsgs[assistantMsgs.length - 1].content, 200),
+      outcome: "success",
+      tags: ["cli", "self-learning", `session:${sessionId}`],
+      context: {
+        messageCount: history.length,
+        changedFilesCount: changedFiles.length,
+        toolsExecutedCount: toolsExecuted.length
+      }
+    };
+
+    if (options.experiencesFile || options.memoryDir) {
+      const memoryDir = options.memoryDir || process.env.GARUDA_MEMORY_DIR || path.join(ROOT_DIR, "data", "memory");
+      const experiencesFile = options.experiencesFile || path.join(memoryDir, "experiences.jsonl");
+      fs.mkdirSync(path.dirname(experiencesFile), { recursive: true });
+      if (fs.existsSync(experiencesFile)) {
+        const recent = fs.readFileSync(experiencesFile, "utf8").split(/\r?\n/).filter(Boolean).slice(-50);
+        for (const line of recent) {
+          try {
+            const parsed = JSON.parse(line);
+            if (parsed.action === actionSummary) {
+              session._learningPersisted = true;
+              return { saved: false, reason: "duplicate" };
+            }
+          } catch (_) {}
+        }
+      }
+      const { createExperience } = require(path.join(ROOT_DIR, "src", "services", "persistentMemory", "memorySchema"));
+      const exp = createExperience(recordInput);
+      fs.appendFileSync(experiencesFile, JSON.stringify(exp) + "\n", "utf8");
+      session._learningPersisted = true;
+      return { saved: true, id: exp.id, action: exp.action };
+    }
+
+    const memoryService = options.memoryService || require(path.join(ROOT_DIR, "src", "services", "persistentMemory", "memoryService"));
+    if (typeof memoryService.recallRecent === "function") {
+      const recent = memoryService.recallRecent(50) || [];
+      const dup = recent.some((e) => e && e.action === actionSummary);
+      if (dup) {
+        session._learningPersisted = true;
+        return { saved: false, reason: "duplicate" };
+      }
+    }
+    const exp = memoryService.remember(recordInput);
+    session._learningPersisted = true;
+    return { saved: true, id: exp?.id || null, action: actionSummary };
+  } catch (err) {
+    return { saved: false, reason: err?.message || "error" };
+  }
 }
 
 let _lastLLMMeta = { provider: null, model: null, error: null };
@@ -2685,7 +2887,7 @@ async function runAgentTurn(userMessage, conversationHistory, onLog = console.lo
               syntaxFailures.push({ file: rel, checker: syn.checker, error: syn.error });
             }
           }
-        } catch (_) {}
+    } catch (_) {}
       }
 
       if (syntaxFailures.length > 0 && verificationRetries < 2 && step < maxSteps) {
@@ -2720,7 +2922,7 @@ async function runAgentTurn(userMessage, conversationHistory, onLog = console.lo
               if (scoreMatch) scorePart = ` | Review: ${scoreMatch[1]}`;
             }
             reviewLines.push(`  • ${rel}: Syntax ${syn.ok ? "✅" : "❌"}${scorePart}`);
-          } catch (_) {}
+    } catch (_) {}
         }
         if (reviewLines.length > 0) {
           const reviewBlock = `\n\n🔍 [GARUDA Multi-File Review] (${modifiedFiles.length} files verified):\n${reviewLines.join("\n")}`;
@@ -2734,14 +2936,30 @@ async function runAgentTurn(userMessage, conversationHistory, onLog = console.lo
       try {
         const triggers = EvolutionDetector.detectTriggers(turnEvents);
         if (triggers.length > 0 || modifiedFiles.length > 0) {
-          const evoMem = new EvolutionMemory();
+          const triggerType = triggers[0]?.type || "VERIFIED_EXECUTION";
+          const targetFile = modifiedFiles[0] || "session";
+          const status = triggers.length > 0 ? "OBSERVED" : "VERIFIED";
+          const isCustomRoot = path.resolve(rootDir) !== path.resolve(ROOT_DIR);
+          const evoLogPath = options.evolutionLogPath || (isCustomRoot ? path.join(rootDir, ".garuda", "evolution_records.jsonl") : undefined);
+          const evoMem = new EvolutionMemory(evoLogPath);
+          const evoId = `evo_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+          const actionDesc = modifiedFiles.length > 0
+            ? `${triggerType}: updated ${modifiedFiles.slice(0, 5).join(", ")}`
+            : `${triggerType}: handled turn events on ${targetFile}`;
           evoMem.record({
-            trigger_type: triggers[0]?.type || "VERIFIED_EXECUTION",
-            target_file: modifiedFiles[0] || "session",
+            evolution_id: evoId,
+            observed_problem: triggers[0]?.description || `${triggerType} during agent turn`,
+            affected_component: targetFile,
+            hypothesis: `Provider ${_lastLLMMeta.provider || "unknown"}/${_lastLLMMeta.model || "unknown"} completed turn with status ${status}.`,
+            proposed_change: actionDesc,
             files_changed: modifiedFiles,
-            status: triggers.length > 0 ? "OBSERVED" : "VERIFIED",
-            provider: _lastLLMMeta.provider || "unknown",
-            model: _lastLLMMeta.model || "unknown"
+            status,
+            verification_evidence: {
+              trigger_type: triggerType,
+              target_file: targetFile,
+              provider: _lastLLMMeta.provider || "unknown",
+              model: _lastLLMMeta.model || "unknown"
+            }
           });
         }
       } catch (_) {}
@@ -3015,7 +3233,7 @@ async function startRepl(cliOptions = {}) {
     if (isInteractiveTty && process.stdout.isTTY) {
       try {
         process.stdout.write("\x1b[?2004l");
-      } catch (_) {}
+    } catch (_) {}
     }
   };
 
@@ -3044,6 +3262,7 @@ async function startRepl(cliOptions = {}) {
           activeSession.status = "closed";
           activeSession.messages = conversationHistory.slice(-40);
           sessionMgr.saveSession(activeSession);
+          persistSessionLearning(activeSession, conversationHistory);
           console.log(`\n${C.gold}🦅 GARUDA Console exiting (Session saved: ${activeSession.id}). Jai Hind Praveen ji!${C.reset}\n`);
           process.exit(0);
         }
@@ -3280,6 +3499,7 @@ async function startRepl(cliOptions = {}) {
     try {
       activeSession.messages = conversationHistory.slice(-40);
       sessionMgr.saveSession(activeSession);
+      persistSessionLearning(activeSession, conversationHistory);
     } catch (_) {}
     console.log(`\n${C.gold}🦅 GARUDA session closed.${C.reset}`);
     process.exit(0);
@@ -3294,71 +3514,139 @@ async function main() {
 
   if (singleTask.length > 0) {
     // 1. Intercept deterministic commands directly (0ms latency, zero LLM)
+    const sessionMgr = new SessionManager();
     const dispatched = dispatchCommand(singleTask);
     if (dispatched) {
-      if (dispatched.type === "print") {
-        console.log("\n" + dispatched.output + "\n");
-        process.exitCode = 0;
-        return;
-      }
-      if (dispatched.type === "undo") {
-        const undoRes = CheckpointManager.undoLastCheckpoint(ROOT_DIR);
-        console.log("\n" + undoRes.message + "\n");
-        process.exitCode = undoRes.success ? 0 : 1;
-        return;
-      }
-      if (dispatched.type === "handoff") {
-        const handoff = ToolRunner.loadAntigravityHandoff(dispatched.path || null);
-        console.log("\n" + handoff.summaryText + "\n");
-        process.exitCode = 0;
-        return;
-      }
-      if (dispatched.type === "exit") {
-        process.exitCode = 0;
-        return;
-      }
-      if (dispatched.type === "orchestra") {
-        console.log(`\n${C.gold}🦅 [GARUDA Core Orchestra] Executing: "${dispatched.objective}"${C.reset}\n`);
-        const report = await runCoreOrchestra(dispatched.objective);
-        console.log(JSON.stringify(report, null, 2));
-        process.exitCode = 0;
-        return;
-      }
-      if (dispatched.type === "voice") {
-        const voiceRes = await executeVoiceCommand(dispatched.arg, [], {
-          preferredProvider: cliOptions.preferredProvider || undefined,
-          verbose: cliOptions.verbose || undefined,
-          maxSteps: cliOptions.maxSteps || undefined
-        });
-        console.log("\n" + voiceRes.output + "\n");
-        process.exitCode = voiceRes.success ? 0 : 1;
-        return;
-      }
-      if (dispatched.type === "remote") {
-        const remoteRes = await executeRemoteCommand(dispatched.arg, [], {
-          preferredProvider: cliOptions.preferredProvider || undefined,
-          verbose: cliOptions.verbose || undefined,
-          maxSteps: cliOptions.maxSteps || undefined
-        });
-        console.log("\n" + remoteRes.output + "\n");
-        process.exitCode = remoteRes.success ? 0 : 1;
+      try {
+        if (dispatched.type === "print") {
+          console.log("\n" + dispatched.output + "\n");
+          process.exitCode = 0;
+          return;
+        }
+        if (dispatched.type === "sessions") {
+          const list = sessionMgr.listSessions().slice(0, 8);
+          if (list.length === 0) {
+            console.log(`\n${C.dim}Koi saved session nahi mila.${C.reset}\n`);
+          } else {
+            console.log(`\n${C.gold}📚 Recent Saved Sessions:${C.reset}`);
+            list.forEach((s, i) => console.log(`  ${i + 1}. ${s.id} | msgs: ${s.messageCount} | files: ${s.changedFilesCount || 0} | tools: ${s.toolsExecutedCount || 0} | ${s.updatedAt}`));
+            console.log("");
+          }
+          process.exitCode = 0;
+          return;
+        }
+        if (dispatched.type === "resume") {
+          const loaded = dispatched.sessionId
+            ? sessionMgr.loadSession(dispatched.sessionId)
+            : sessionMgr.getMostRecentSession();
+          if (!loaded || !Array.isArray(loaded.messages)) {
+            console.log(`\n${C.yellow}⚠️ Session nahi mila.${C.reset}\n`);
+            process.exitCode = 1;
+          } else {
+            console.log(`\n${C.green}✅ Session found: ${loaded.id} (${loaded.messages.length} messages, ${(loaded.changedFiles || []).length} changed files, ${(loaded.toolsExecuted || []).length} tools). Use --resume ${loaded.id} with a task or REPL.${C.reset}\n`);
+            process.exitCode = 0;
+          }
+          return;
+        }
+        if (dispatched.type === "provider") {
+          const active = cliOptions.preferredProvider || "auto (gemini -> groq -> cloudflare)";
+          if (dispatched.provider === "status") {
+            console.log(`\n${C.cyan}Active Preferred Provider: ${active}${C.reset}\n`);
+          } else {
+            console.log(`\n${C.cyan}Provider preference in one-shot mode: pass --provider ${dispatched.provider} with your command.${C.reset}\n`);
+          }
+          process.exitCode = 0;
+          return;
+        }
+        if (dispatched.type === "reset") {
+          if (_coreRouter && typeof _coreRouter.resetSessionCounters === "function") {
+            _coreRouter.resetSessionCounters();
+          }
+          const fresh = sessionMgr.createSession({ metadata: { mode: "one-shot-reset" } });
+          console.log(`\n${C.green}🧹 Router counters reset aur naya session create ho gaya: ${fresh.id}${C.reset}\n`);
+          process.exitCode = 0;
+          return;
+        }
+        if (dispatched.type === "verbose") {
+          const isVerbose = cliOptions.verbose || process.env.GARUDA_VERBOSE === "true";
+          console.log(`\n${C.cyan}🔧 Verbose Debug Logs: ${isVerbose ? "ON" : "OFF (Clean Mode)"} (one-shot me --verbose flag use karein)${C.reset}\n`);
+          process.exitCode = 0;
+          return;
+        }
+        if (dispatched.type === "clear") {
+          if (process.stdout.isTTY) console.clear();
+          console.log(`${C.green}🧹 Terminal cleared.${C.reset}`);
+          process.exitCode = 0;
+          return;
+        }
+        if (dispatched.type === "undo") {
+          const undoRes = CheckpointManager.undoLastCheckpoint(ROOT_DIR);
+          console.log("\n" + undoRes.message + "\n");
+          process.exitCode = undoRes.success ? 0 : 1;
+          return;
+        }
+        if (dispatched.type === "handoff") {
+          const handoff = ToolRunner.loadAntigravityHandoff(dispatched.path || null);
+          console.log("\n" + handoff.summaryText + "\n");
+          process.exitCode = 0;
+          return;
+        }
+        if (dispatched.type === "exit") {
+          process.exitCode = 0;
+          return;
+        }
+        if (dispatched.type === "orchestra") {
+          console.log(`\n${C.gold}🦅 [GARUDA Core Orchestra] Executing: "${dispatched.objective}"${C.reset}\n`);
+          const report = await runCoreOrchestra(dispatched.objective);
+          console.log(JSON.stringify(report, null, 2));
+          process.exitCode = 0;
+          return;
+        }
+        if (dispatched.type === "voice") {
+          const voiceRes = await executeVoiceCommand(dispatched.arg, [], {
+            preferredProvider: cliOptions.preferredProvider || undefined,
+            verbose: cliOptions.verbose || undefined,
+            maxSteps: cliOptions.maxSteps || undefined
+          });
+          console.log("\n" + voiceRes.output + "\n");
+          process.exitCode = voiceRes.success ? 0 : 1;
+          return;
+        }
+        if (dispatched.type === "remote") {
+          const remoteRes = await executeRemoteCommand(dispatched.arg, [], {
+            preferredProvider: cliOptions.preferredProvider || undefined,
+            verbose: cliOptions.verbose || undefined,
+            maxSteps: cliOptions.maxSteps || undefined
+          });
+          console.log("\n" + remoteRes.output + "\n");
+          process.exitCode = remoteRes.success ? 0 : 1;
+          return;
+        }
+      } catch (err) {
+        const errMsg = err?.message || String(err);
+        console.error(`\n${C.red}❌ [GARUDA Command Error] ${errMsg}${C.reset}\n`);
+        process.exitCode = 1;
         return;
       }
     }
 
-    // 2. Agentic Task Execution
+    // 2. Agentic Task Execution (with session persistence)
     console.log(`\n${C.gold}🦅 [GARUDA Execution] Running task: "${singleTask}"${C.reset}\n`);
+    let activeSession = null;
     const history = [];
     if (cliOptions.resume) {
-      const sessionMgr = new SessionManager();
       const loaded = cliOptions.resumeId ? sessionMgr.loadSession(cliOptions.resumeId) : sessionMgr.getMostRecentSession();
       if (loaded && Array.isArray(loaded.messages)) {
+        activeSession = loaded;
         history.push(...loaded.messages.slice(-40));
         const ctxNote = buildResumedContextNote(loaded);
         if (ctxNote && !history.some((m) => typeof m.content === "string" && m.content.startsWith("[RESUMED ENGINEERING CONTEXT]"))) {
           history.push({ role: "user", content: ctxNote });
         }
       }
+    }
+    if (!activeSession) {
+      activeSession = sessionMgr.createSession({ metadata: { mode: "one-shot" } });
     }
     if (cliOptions.fromAgy) {
       const handoff = ToolRunner.loadAntigravityHandoff(cliOptions.fromAgyPath || null);
@@ -3372,18 +3660,29 @@ async function main() {
         onCommandOutput: (cliOptions.verbose || process.env.GARUDA_VERBOSE === "true") ? (chunk) => process.stdout.write(chunk) : undefined
       });
       console.log(`\n${C.bright}${C.cyan}🦅 GARUDA:${C.reset}\n${result}\n`);
+      if (runAgentTurn.lastTurnTelemetry) {
+        sessionMgr.mergeTurnContext(activeSession, runAgentTurn.lastTurnTelemetry);
+      }
+      activeSession.messages = history.slice(-40);
+      activeSession.status = "completed";
+      sessionMgr.saveSession(activeSession);
+      persistSessionLearning(activeSession, history);
       process.exitCode = 0;
       return;
     } catch (err) {
       const verbose = cliOptions.verbose || process.env.GARUDA_VERBOSE === "true";
       const errMsg = err?.message || String(err);
-      console.error(`\n${C.yellow}⚠️ [GARUDA Runtime Warning] Agent turn failed (${errMsg}). Falling back to Sovereign Local Engine.${C.reset}`);
+      console.error(`\n${C.yellow}⚠️ [GARUDA Runtime Error] Agent turn failed (${errMsg}). Falling back to Sovereign Local Engine.${C.reset}`);
       if (verbose && err?.stack) {
         console.error(`${C.dim}${err.stack}${C.reset}`);
       }
       const fallbackResult = localSovereignEngine(singleTask, history, { llmError: errMsg });
       console.log(`\n${C.bright}${C.cyan}🦅 GARUDA:${C.reset}\n${fallbackResult}\n`);
-      process.exitCode = 0;
+      activeSession.messages = history.slice(-40);
+      activeSession.status = "error";
+      activeSession.metadata = { ...(activeSession.metadata || {}), lastError: errMsg };
+      sessionMgr.saveSession(activeSession);
+      process.exitCode = 1;
       return;
     }
   } else if (cliOptions.voice) {
@@ -3478,6 +3777,11 @@ module.exports = {
   dispatchCommand,
   formatProviderHealthReport,
   buildResumedContextNote,
+  redactMemoryText,
+  loadRecentLessons,
+  loadRecentDecisions,
+  loadWorkspaceContextSummary,
+  persistSessionLearning,
   localSovereignEngine,
   security,
   toolParser,

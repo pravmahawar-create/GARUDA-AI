@@ -25,6 +25,11 @@ const { generateUnifiedDiff, renderTerminalDiff, computeSha256 } = require("./di
 const ROOT_DIR = path.resolve(__dirname, "..", "..");
 const DEFAULT_EVOLUTION_LOG = path.join(ROOT_DIR, "data", "memory", "evolution_records.jsonl");
 
+function getDefaultEvolutionLog() {
+  const memoryDir = process.env.GARUDA_MEMORY_DIR || path.join(ROOT_DIR, "data", "memory");
+  return path.join(memoryDir, "evolution_records.jsonl");
+}
+
 // Full lifecycle statuses for self-evolution records
 const EVOLUTION_STATUSES = [
   "OBSERVED",
@@ -39,12 +44,17 @@ const EVOLUTION_STATUSES = [
 
 // Files strictly protected from ANY autonomous self-modification (D3 Protected Areas)
 const PROTECTED_TARGETS = [
-  // 1. Founder Gatekeeper & Security Policies
+  // 1. Founder Gatekeeper, Security Policies & Core CLI Runtime
   "src/cli/security.js",
+  "src/cli/garudaAgent.js",
+  "src/cli/sessionManager.js",
+  "src/cli/selfEvolution.js",
   "AGENTS.md",
   "GEMINI.md",
   // 2. Authentication & Secrets
   ".env",
+  ".env.local",
+  ".env.staging",
   ".env.production",
   "id_rsa",
   "credentials",
@@ -54,9 +64,7 @@ const PROTECTED_TARGETS = [
   // 4. Deployment Permissions & CI/CD
   "render.yaml",
   "vercel.json",
-  ".github/workflows",
-  // 5. Destructive Command Governance
-  "src/cli/security.js"
+  ".github/workflows"
 ];
 
 class EvolutionDetector {
@@ -330,8 +338,13 @@ class EvolutionValidator {
 }
 
 class EvolutionMemory {
-  constructor(logPath = DEFAULT_EVOLUTION_LOG) {
+  constructor(logPath = getDefaultEvolutionLog(), options = {}) {
     this.logPath = path.resolve(logPath);
+    // Avoid polluting live data/memory/experiences.jsonl when writing to an isolated/test logPath
+    // unless caller explicitly opts in via options.syncMemoryService = true.
+    this.syncMemoryService = options.syncMemoryService !== undefined
+      ? Boolean(options.syncMemoryService)
+      : this.logPath === path.resolve(DEFAULT_EVOLUTION_LOG);
     this._ensureDir();
   }
 
@@ -372,19 +385,45 @@ class EvolutionMemory {
     const line = JSON.stringify(recordPayload) + "\n";
     fs.appendFileSync(this.logPath, line, "utf8");
 
-    // Connect with persistentMemory memoryService if available
+    // Connect with persistentMemory memoryService if available and enabled
     let synapseId = null;
-    try {
-      const memoryService = require("../services/persistentMemory/memoryService");
-      const experience = memoryService.remember({
-        goal: `Self-Evolution: ${evolutionRecord.evolution_id}`,
-        action: evolutionRecord.proposed_change,
-        result: evolutionRecord.status,
-        success: evolutionRecord.status === "VERIFIED" || evolutionRecord.status === "VALIDATED",
-        learnings: [evolutionRecord.hypothesis]
-      });
-      synapseId = experience ? experience.id : null;
-    } catch (_) {}
+    if (this.syncMemoryService) {
+      try {
+        const memoryService = require("../services/persistentMemory/memoryService");
+        const actionCandidates = [
+          evolutionRecord.proposed_change,
+          evolutionRecord.observed_problem,
+          evolutionRecord.affected_component ? `${evolutionRecord.status || "OBSERVED"} ${evolutionRecord.affected_component}` : ""
+        ];
+        const actionText = actionCandidates
+          .map((v) => (v === null || v === undefined ? "" : String(v).trim()))
+          .find((v) => v.length > 0) || "";
+        if (actionText) {
+          const isSuccess = evolutionRecord.status === "VERIFIED" || evolutionRecord.status === "VALIDATED";
+          const isFailure = evolutionRecord.status === "REJECTED" || evolutionRecord.status === "ROLLED_BACK";
+          const outcome = isSuccess
+            ? "success"
+            : (isFailure ? "failure" : (evolutionRecord.status ? String(evolutionRecord.status).toLowerCase() : "unknown"));
+          const experience = memoryService.remember({
+            type: "self_evolution",
+            goalId: evolutionRecord.evolution_id || null,
+            action: actionText,
+            output: evolutionRecord.status || null,
+            outcome,
+            tags: ["self_evolution", evolutionRecord.affected_component ? String(evolutionRecord.affected_component) : null].filter(Boolean),
+            context: {
+              observed_problem: evolutionRecord.observed_problem || null,
+              affected_component: evolutionRecord.affected_component || null,
+              hypothesis: evolutionRecord.hypothesis || null,
+              files_changed: Array.isArray(evolutionRecord.files_changed) ? evolutionRecord.files_changed : [],
+              validation_result: evolutionRecord.validation_result || null,
+              regression_result: evolutionRecord.regression_result || null
+            }
+          });
+          synapseId = experience ? experience.id : null;
+        }
+      } catch (_) {}
+    }
 
     return synapseId;
   }
@@ -396,7 +435,13 @@ class EvolutionMemory {
     if (!fs.existsSync(this.logPath)) return [];
     try {
       const lines = fs.readFileSync(this.logPath, "utf8").split(/\r?\n/).filter(Boolean);
-      return lines.map(l => JSON.parse(l));
+      return lines.map((l) => {
+        try {
+          return JSON.parse(l);
+        } catch (_) {
+          return null;
+        }
+      }).filter(Boolean);
     } catch (_) {
       return [];
     }
@@ -440,7 +485,9 @@ class ControlledSelfEvolution {
     this.planner = new EvolutionPlanner(this.rootDir);
     this.sandbox = new EvolutionSandbox(this.rootDir);
     this.validator = new EvolutionValidator(this.rootDir);
-    this.memory = new EvolutionMemory(options.logPath || DEFAULT_EVOLUTION_LOG);
+    this.memory = new EvolutionMemory(options.logPath || getDefaultEvolutionLog(), {
+      syncMemoryService: options.syncMemoryService
+    });
   }
 
   /**

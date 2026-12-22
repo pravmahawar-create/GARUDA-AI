@@ -34,6 +34,16 @@ function parseCommand(input) {
     return { command: "learn", args: [trimmed.split(/\s+/).slice(1).join(" ")], raw: trimmed };
   }
   if (lower === "goals" || lower === "missions") return { command: "goals", args: [], raw: trimmed };
+  if (lower === "mission") return { command: "mission", args: [], raw: trimmed };
+  if (lower.startsWith("mission ")) {
+    return { command: "mission", args: [trimmed.split(/\s+/).slice(1).join(" ")], raw: trimmed };
+  }
+  if (lower === "pipeline status" || lower === "pipeline") {
+    return { command: "pipeline_status", args: [], raw: trimmed };
+  }
+  if (lower.startsWith("pipeline status ")) {
+    return { command: "pipeline_status", args: [trimmed.split(/\s+/).slice(2).join(" ")], raw: trimmed };
+  }
   if (lower === "quit" || lower === "exit" || lower === "band") return { command: "quit", args: [], raw: trimmed };
 
   return { command: "chat", args: [trimmed], raw: trimmed };

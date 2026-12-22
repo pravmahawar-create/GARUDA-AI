@@ -153,7 +153,7 @@ test("B2: intercepts chained command injection (semicolon, &&, ||)", () => {
   assert.strictEqual(r1.level, "FOUNDER_ONLY");
 
   const r2 = classifyCommand("echo safe && rm -rf /");
-  assert.strictEqual(r2.level, "CONFIRM_REQUIRED");
+  assert.strictEqual(r2.level, "BLOCKED");
 
   const r3 = classifyCommand("dir || format d: /fs:ntfs");
   assert.strictEqual(r3.level, "BLOCKED");

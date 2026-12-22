@@ -281,11 +281,19 @@ class MissionController {
   _inscribeMemorySynapse(summary) {
     try {
       const memoryService = require("../services/persistentMemory/memoryService");
+      const outcome = summary.status === "PASSED_CLEAN"
+        ? "success"
+        : (summary.status === "DEFECTS_DETECTED"
+          ? "failure"
+          : (summary.status === "PASSED_WITH_WARNINGS" ? "warning" : "unknown"));
       memoryService.remember({
         goalId: summary.missionId,
         type: "AEGIS_EVALUATION_MISSION",
-        content: `Evaluated ${summary.targetUrl} across ${summary.totalScenarios} scenarios. Overall Score: ${summary.overallScore}/100. Status: ${summary.status}.`,
-        metadata: {
+        action: `Evaluated ${summary.targetUrl} across ${summary.totalScenarios} scenarios. Overall Score: ${summary.overallScore}/100. Status: ${summary.status}.`,
+        output: summary.status || null,
+        outcome,
+        duration: summary.executionDurationMs ?? null,
+        context: {
           targetUrl: summary.targetUrl,
           score: summary.overallScore,
           defects: summary.defectsRecorded

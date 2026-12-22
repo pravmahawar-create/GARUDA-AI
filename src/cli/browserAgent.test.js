@@ -26,6 +26,7 @@ console.log("=======================================================\n");
 
 let passed = 0;
 let failed = 0;
+const pendingAsync = [];
 
 function test(name, fn) {
   try {
@@ -38,15 +39,19 @@ function test(name, fn) {
   }
 }
 
-async function testAsync(name, fn) {
-  try {
-    await fn();
-    console.log(`  ✔ ok  ${name}`);
-    passed++;
-  } catch (err) {
-    console.error(`  ✖ FAIL ${name}:`, err.message);
-    failed++;
-  }
+function testAsync(name, fn) {
+  const p = (async () => {
+    try {
+      await fn();
+      console.log(`  ✔ ok  ${name}`);
+      passed++;
+    } catch (err) {
+      console.error(`  ✖ FAIL ${name}:`, err.message);
+      failed++;
+    }
+  })();
+  pendingAsync.push(p);
+  return p;
 }
 
 // ==========================================
@@ -112,13 +117,13 @@ test("TrainTicketAssistant searches and returns structured verified train option
   const querySpec = TrainTicketAssistant.parseTravelQuery("15 October ko Indore se Delhi ki trains check karo. AC 2-tier options batao.");
   const searchResults = TrainTicketAssistant.searchTrains(querySpec);
 
-  assert.strictEqual(searchResults.status, "VERIFIED");
+  assert.strictEqual(searchResults.status, "SIMULATED");
   assert.ok(searchResults.results.length >= 3);
 
   const train1 = searchResults.results[0];
   assert.strictEqual(train1.trainNumber, "12415");
   assert.ok(train1.trainName.includes("Intercity SF"));
-  assert.strictEqual(train1.classes["2A"].evidenceLabel, "VERIFIED");
+  assert.strictEqual(train1.classes["2A"].evidenceLabel, "SIMULATED");
   assert.ok(train1.classes["2A"].status.includes("AVAILABLE"));
   assert.ok(train1.classes["2A"].fare.includes("1,845"));
 });
@@ -152,21 +157,32 @@ console.log("\n--- 4. Web Research Engine & Anti-Fabrication ---");
 testAsync("WebResearchEngine distinguishes quick lookup from deep research with citations", async () => {
   const research = new WebResearchEngine();
 
-  // Quick Lookup
+  // Quick Lookup (offline placeholder -> UNVERIFIED, no fabricated citations)
   const quick = await research.quickLookup("train availability status");
   assert.strictEqual(quick.mode, "QUICK_LOOKUP");
-  assert.strictEqual(quick.evidenceLabel, "VERIFIED");
-  assert.ok(quick.citations.length >= 1);
+  assert.strictEqual(quick.evidenceLabel, "UNVERIFIED");
+  assert.strictEqual(quick.simulated, true);
+  assert.strictEqual(quick.citations.length, 0);
 
-  // Deep Research
+  // Deep Research without live sources -> UNVERIFIED, no fabricated citations
   const deep = await research.deepResearch("Indian Railways Tatkal ticket allocation algorithms");
   assert.strictEqual(deep.mode, "DEEP_RESEARCH");
-  assert.strictEqual(deep.evidenceLabel, "VERIFIED");
+  assert.strictEqual(deep.evidenceLabel, "UNVERIFIED");
+  assert.strictEqual(deep.simulated, true);
   assert.ok(deep.methodology.length >= 3);
-  assert.ok(deep.citations.some(c => c.evidenceLabel === "VERIFIED"));
+  assert.strictEqual(deep.citations.length, 0);
+
+  // Deep Research with caller-verified sources -> VERIFIED
+  const deepVerified = await research.deepResearch("Indian Railways Tatkal ticket allocation algorithms", [
+    { source: "IRCTC Official", url: "https://www.irctc.co.in", verified: true }
+  ]);
+  assert.strictEqual(deepVerified.evidenceLabel, "VERIFIED");
+  assert.strictEqual(deepVerified.simulated, false);
+  assert.ok(deepVerified.citations.some(c => c.evidenceLabel === "VERIFIED"));
 });
 
 (async () => {
+  await Promise.all(pendingAsync);
   console.log(`\n=======================================================`);
   console.log(`BROWSER AGENT SUITE SUMMARY: ${passed} passed, ${failed} failed (Total: ${passed + failed})`);
   console.log(`=======================================================\n`);

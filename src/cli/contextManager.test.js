@@ -79,6 +79,30 @@ test("compacts older history when character limit exceeded", () => {
   assert.ok(msgs[2].content.includes("Large payload 3"));
 });
 
+// 5. Native tool_calls/tool pair preservation during compaction
+test("compaction never leaves an orphaned role: tool message", () => {
+  const cm = new ContextManager({
+    maxMessages: 5,
+    recentKeepCount: 2,
+    maxContextChars: 50000
+  });
+
+  cm.addMessage("user", "Step 1");
+  cm.addMessage("assistant", "", { tool_calls: [{ id: "tc1", type: "function", function: { name: "grep_search", arguments: "{}" } }] });
+  cm.addMessage("tool", "grep result 1", { tool_call_id: "tc1", name: "grep_search" });
+  cm.addMessage("user", "Step 2");
+  cm.addMessage("assistant", "", { tool_calls: [{ id: "tc2", type: "function", function: { name: "view_file", arguments: "{}" } }] });
+  // Adding the 6th message (role: tool) triggers compaction; recentKeepCount=2 would normally split right before tool(tc2)!
+  cm.addMessage("tool", "file content", { tool_call_id: "tc2", name: "view_file" });
+
+  const msgs = cm.getMessages();
+  assert.strictEqual(msgs[0].role, "user");
+  assert.ok(msgs[0].content.includes("grep_search"));
+  assert.notStrictEqual(msgs[1].role, "tool", "Compaction must never leave an orphaned tool message after summary");
+  assert.strictEqual(msgs[1].role, "assistant");
+  assert.strictEqual(msgs[2].role, "tool");
+});
+
 console.log(`\n=== Summary ===`);
 console.log(`  passed: ${passed}`);
 console.log(`  failed: ${failed}`);

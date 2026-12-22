@@ -48,11 +48,15 @@ function parseToolParams(raw) {
       }
       return JSON.parse(sanitized);
     } catch (err2) {
-      // 3. Fix unquoted keys, trailing commas, single quotes
+      // 3. Fix unquoted keys, trailing commas, single-quoted strings (preserving apostrophes inside double quotes)
       try {
         const fixed = cleaned
           .replace(/([{,]\s*)([a-zA-Z0-9_]+)\s*:/g, '$1"$2":')
-          .replace(/'/g, '"')
+          .replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, (match) => {
+            if (match[0] === '"') return match;
+            const inner = match.slice(1, -1);
+            return `"${inner.replace(/(?<!\\)"/g, '\\"')}"`;
+          })
           .replace(/,\s*([}\]])/g, "$1");
         return JSON.parse(fixed);
       } catch (err3) {
@@ -115,9 +119,10 @@ function sanitizeOutput(text) {
   return text
     .replace(/<thought>[\s\S]*?<\/thought>/gi, "")
     .replace(/<action\s+name=["'][^"']+["']>[\s\S]*?<\/action>/gi, "")
+    .replace(/<action\s+name=["'][^"']+["']>[\s\S]*$/gi, "")
     .replace(/<analysis[\s\S]*?<\/analysis>/gi, "")
     .replace(/<\|.*?\|>/g, "")
-    .replace(/^[\s\S]*?Awaiting\s+[a-z_]+\s+observation\.\.\./gi, "")
+    .replace(/^[ \t]*Awaiting\s+[a-z_]+\s+observation\.\.\.[ \t]*$/gim, "")
     .trim();
 }
 

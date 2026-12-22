@@ -2,6 +2,17 @@ const assert = require("assert");
 const path = require("path");
 const fs = require("fs");
 const os = require("os");
+
+// Isolate persistent memory & evolution logs so tests NEVER mutate live data/memory/
+const _prevGarudaMemoryDir = process.env.GARUDA_MEMORY_DIR;
+const _testGarudaMemoryDir = fs.mkdtempSync(path.join(os.tmpdir(), "garuda-agent-test-mem-"));
+process.env.GARUDA_MEMORY_DIR = _testGarudaMemoryDir;
+process.on("exit", () => {
+  if (_prevGarudaMemoryDir === undefined) delete process.env.GARUDA_MEMORY_DIR;
+  else process.env.GARUDA_MEMORY_DIR = _prevGarudaMemoryDir;
+  try { fs.rmSync(_testGarudaMemoryDir, { recursive: true, force: true }); } catch (_) {}
+});
+
 const {
   ToolRunner,
   CheckpointManager,

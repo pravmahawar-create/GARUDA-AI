@@ -74,13 +74,22 @@ function summarizeOlderTurns(messages) {
   const securityBlocks = [];
 
   for (const m of messages) {
-    const text = m.content || "";
+    const text = typeof m.content === "string" ? m.content : JSON.stringify(m.content || "");
     if (m.role === "user" && !text.startsWith("<observation") && !text.startsWith("[SUMMARY")) {
       tasks.push(text.slice(0, 80));
     }
     if (text.includes("SHA-256") || text.includes("File written") || text.includes("File edited")) {
       const match = text.match(/(?:File written successfully|File edited successfully):\s*([^\n]+)/);
       if (match) filesModified.push(match[1].trim());
+    }
+    if (Array.isArray(m.tool_calls)) {
+      for (const tc of m.tool_calls) {
+        const name = tc?.function?.name || tc?.name;
+        if (name && !toolsInvoked.includes(name)) toolsInvoked.push(name);
+      }
+    }
+    if (m.role === "tool" && m.name && !toolsInvoked.includes(m.name)) {
+      toolsInvoked.push(m.name);
     }
     const toolMatch = text.match(/<action\s+name=["']([^"']+)["']/gi);
     if (toolMatch) {
@@ -115,21 +124,35 @@ class ContextManager {
     this.history = [];
   }
 
-  addMessage(role, content) {
+  addMessage(role, content, extra = {}) {
     let sanitizedContent = content;
-    if (role === "user" && content.startsWith("<observation")) {
-      sanitizedContent = truncateToolOutput(content, this.config.maxToolOutputChars);
+    if ((role === "user" && typeof content === "string" && content.startsWith("<observation")) || role === "tool") {
+      sanitizedContent = truncateToolOutput(typeof content === "string" ? content : JSON.stringify(content ?? ""), this.config.maxToolOutputChars);
     }
-    this.history.push({ role, content: sanitizedContent, timestamp: new Date().toISOString() });
+    const entry = { role, content: sanitizedContent, timestamp: new Date().toISOString() };
+    if (extra && Array.isArray(extra.tool_calls)) entry.tool_calls = extra.tool_calls;
+    if (extra && extra.tool_call_id) entry.tool_call_id = extra.tool_call_id;
+    if (extra && extra.name) entry.name = extra.name;
+    this.history.push(entry);
     this.compactIfNeeded();
   }
 
   getMessages() {
-    return this.history.map(({ role, content }) => ({ role, content }));
+    return this.history.map((m) => {
+      const out = { role: m.role, content: m.content };
+      if (Array.isArray(m.tool_calls)) out.tool_calls = m.tool_calls;
+      if (m.tool_call_id) out.tool_call_id = m.tool_call_id;
+      if (m.name) out.name = m.name;
+      return out;
+    });
   }
 
   getTotalChars() {
-    return this.history.reduce((acc, m) => acc + (m.content?.length || 0), 0);
+    return this.history.reduce((acc, m) => {
+      const contentLen = typeof m.content === "string" ? m.content.length : JSON.stringify(m.content || "").length;
+      const toolCallsLen = Array.isArray(m.tool_calls) ? JSON.stringify(m.tool_calls).length : 0;
+      return acc + contentLen + toolCallsLen;
+    }, 0);
   }
 
   compactIfNeeded() {
@@ -144,8 +167,14 @@ class ContextManager {
       return false; // Cannot compact if message count is already within keep window
     }
 
-    // Split history into older turns and recent turns
-    const splitIndex = this.history.length - this.config.recentKeepCount;
+    // Split history into older turns and recent turns, never splitting a tool_calls/tool pair
+    let splitIndex = this.history.length - this.config.recentKeepCount;
+    while (splitIndex > 0 && this.history[splitIndex] && this.history[splitIndex].role === "tool") {
+      splitIndex--;
+    }
+    if (splitIndex <= 0) {
+      return false;
+    }
     const older = this.history.slice(0, splitIndex);
     const recent = this.history.slice(splitIndex);
 

@@ -15,6 +15,7 @@ const C = {
   green: "\x1b[32m",
   red: "\x1b[31m",
   cyan: "\x1b[36m",
+  yellow: "\x1b[33m",
   gold: "\x1b[38;5;220m",
   gray: "\x1b[90m"
 };
@@ -40,12 +41,45 @@ function isBinary(bufferOrString) {
   return false;
 }
 
+const MAX_DP_CELLS = 4_000_000;
+const MAX_LCS_LINES = 65535;
+
 /**
- * Computes Longest Common Subsequence line diff.
+ * Computes Longest Common Subsequence line diff with safe memory/uint16 guards.
  */
 function computeLineDiff(oldLines, newLines) {
   const m = oldLines.length;
   const n = newLines.length;
+
+  // Guard against Uint16Array overflow (>65535 lines) and huge O(m*n) RAM spikes
+  if (m > MAX_LCS_LINES || n > MAX_LCS_LINES || m * n > MAX_DP_CELLS) {
+    let prefix = 0;
+    const minLen = Math.min(m, n);
+    while (prefix < minLen && oldLines[prefix] === newLines[prefix]) {
+      prefix++;
+    }
+    let suffix = 0;
+    while (
+      suffix < minLen - prefix &&
+      oldLines[m - 1 - suffix] === newLines[n - 1 - suffix]
+    ) {
+      suffix++;
+    }
+    const diff = [];
+    for (let k = 0; k < prefix; k++) {
+      diff.push({ type: "same", line: oldLines[k] });
+    }
+    for (let k = prefix; k < m - suffix; k++) {
+      diff.push({ type: "del", line: oldLines[k] });
+    }
+    for (let k = prefix; k < n - suffix; k++) {
+      diff.push({ type: "add", line: newLines[k] });
+    }
+    for (let k = m - suffix; k < m; k++) {
+      diff.push({ type: "same", line: oldLines[k] });
+    }
+    return diff;
+  }
 
   // Build DP table for line diff
   const dp = Array.from({ length: m + 1 }, () => new Uint16Array(n + 1));

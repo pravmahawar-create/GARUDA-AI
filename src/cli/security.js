@@ -140,6 +140,13 @@ function classifySingleCommand(cmd) {
   const clean = cmd.trim();
   const lower = clean.toLowerCase();
 
+  // Normalized variants to defeat backtick/caret escaping & JS/shell string concatenation
+  const deEscaped = clean.replace(/[`^]/g, "");
+  const deConcat = deEscaped
+    .replace(/['"]\s*\+\s*['"]/g, "")
+    .replace(/['"]/g, "");
+  const variants = Array.from(new Set([clean, deEscaped, deConcat]));
+
   // 1. Placeholder check
   const placeholders = ["your command", "your_command", "placeholder", "<cmd>", "<command>", "TODO"];
   for (const p of placeholders) {
@@ -166,7 +173,7 @@ function classifySingleCommand(cmd) {
     } catch (_) {}
   }
 
-  // 3. Founder-Only Gatekeeper (Regex, Flag & Whitespace Invariant)
+  // 3. Founder-Only Gatekeeper (Regex, Flag, Escape & Concatenation Invariant)
   const founderRegexes = [
     /\bgit(\.exe|\.cmd|\.bat)?\s+([^\s]+\s+)*?(commit|push)\b/i,
     /\bgit(\.exe|\.cmd|\.bat)?\s+([^\s]+\s+)*?branch\s+(-d|-D|--delete)\s+(main|master)\b/i,
@@ -174,19 +181,22 @@ function classifySingleCommand(cmd) {
     /\brender(\.exe|\.cmd|\.bat)?\s+deploy\b/i,
     /\b(start-process|saps)\b.*?\bgit\b.*?\b(commit|push)\b/i,
     /\b(invoke-expression|iex)\b.*?\bgit\b.*?\b(commit|push)\b/i,
-    /\bgit\s*(\.exe|\.cmd)?\s*(commit|push)\b/i
+    /\bgit\s*(\.exe|\.cmd)?\s*(commit|push)\b/i,
+    /\b(execsync|execfile|exec|spawnsync|spawn)\s*\(.*?\bgit\b.*?\b(commit|push)\b/i
   ];
 
-  for (const rg of founderRegexes) {
-    if (rg.test(clean)) {
-      return {
-        level: "FOUNDER_ONLY",
-        reason: "Git commit, push, and production deployments strictly require explicit prior command (aadesh) from Founder Praveen Mahawar."
-      };
+  for (const variant of variants) {
+    for (const rg of founderRegexes) {
+      if (rg.test(variant)) {
+        return {
+          level: "FOUNDER_ONLY",
+          reason: "Git commit, push, and production deployments strictly require explicit prior command (aadesh) from Founder Praveen Mahawar."
+        };
+      }
     }
   }
 
-  // Legacy substring check for founder gates
+  // Legacy substring check for founder gates across normalized variants
   const founderGates = [
     "git commit",
     "git push",
@@ -196,12 +206,15 @@ function classifySingleCommand(cmd) {
     "git branch -d main",
     "git branch -d master"
   ];
-  for (const fg of founderGates) {
-    if (lower.includes(fg)) {
-      return {
-        level: "FOUNDER_ONLY",
-        reason: "Git commit, push, and production deployments strictly require explicit prior command (aadesh) from Founder Praveen Mahawar."
-      };
+  for (const variant of variants) {
+    const vLower = variant.toLowerCase();
+    for (const fg of founderGates) {
+      if (vLower.includes(fg)) {
+        return {
+          level: "FOUNDER_ONLY",
+          reason: "Git commit, push, and production deployments strictly require explicit prior command (aadesh) from Founder Praveen Mahawar."
+        };
+      }
     }
   }
 
@@ -211,19 +224,27 @@ function classifySingleCommand(cmd) {
     /\bdiskpart\b/i,
     /\bmkfs\b/i,
     /\bdd\s+if=/i,
+    /\brm\s+-[a-z]*r[a-z]*f[a-z]*\s+(?:--no-preserve-root\s+)?\/(?:\s|\*|$)/i,
+    /\brm\s+-[a-z]*f[a-z]*r[a-z]*\s+(?:--no-preserve-root\s+)?\/(?:\s|\*|$)/i,
+    /\brm\s+(?:-r\s+-f|-f\s+-r|--recursive\s+--force|--force\s+--recursive)\s+(?:--no-preserve-root\s+)?\/(?:\s|\*|$)/i,
     /\brmdir\s+\/s\s+\/q\s+[c-z]:\\/i,
     /\bremove-item\s+.*?-recurse\s+.*?[c-z]:\\/i,
+    /\bfs\.(?:rm|rmdir)sync\s*\(\s*['"]?(?:\/|[a-z]:\\)\*?(?:['"]?\s*(?:[,)]|$))/i,
     /\b(clear-disk|initialize-disk|stop-computer|restart-computer)\b/i
   ];
-  for (const sd of systemDestructive) {
-    if (sd.test(clean)) {
-      return { level: "BLOCKED", reason: "Host disk/system destructive operation detected." };
+  for (const variant of variants) {
+    for (const sd of systemDestructive) {
+      if (sd.test(variant)) {
+        return { level: "BLOCKED", reason: "Host disk/system destructive operation detected." };
+      }
     }
   }
 
   // 5. CONFIRM_REQUIRED (Potentially Destructive Operations)
   const confirmPatterns = [
     { pattern: /\b(rm|del|erase|rmdir)\b/i, reason: "File or directory deletion command." },
+    { pattern: /\bfs\.(?:rm|rmdir|unlink)(?:sync)?\b/i, reason: "Node.js filesystem deletion call." },
+    { pattern: /\bfs\.promises\.(?:rm|rmdir|unlink)\b/i, reason: "Node.js async filesystem deletion call." },
     { pattern: /\bremove-item\b/i, reason: "PowerShell Remove-Item command." },
     { pattern: /\bgit\s+(reset|clean|restore)\b/i, reason: "Destructive git working tree modification." },
     { pattern: /\bgit\s+checkout\s+--\b/i, reason: "Discarding local git changes." },
@@ -232,9 +253,11 @@ function classifySingleCommand(cmd) {
     { pattern: /\b(setx|reg\s+add|reg\s+delete)\b/i, reason: "System environment or registry modification." }
   ];
 
-  for (const cp of confirmPatterns) {
-    if (cp.pattern.test(clean)) {
-      return { level: "CONFIRM_REQUIRED", reason: cp.reason };
+  for (const variant of variants) {
+    for (const cp of confirmPatterns) {
+      if (cp.pattern.test(variant)) {
+        return { level: "CONFIRM_REQUIRED", reason: cp.reason };
+      }
     }
   }
 
@@ -318,6 +341,22 @@ async function promptApproval(command, reason, options = {}) {
   console.log(`\x1b[1mCommand:\x1b[0m           ${command}`);
   console.log(`\x1b[1mRisk Assessment:\x1b[0m   ${reason}`);
   console.log(`\x1b[1mWorking Directory:\x1b[0m ${cwd}\n`);
+
+  // If an existing readline.Interface is passed (e.g. from REPL), reuse it without stdin contention
+  if (options.rl && typeof options.rl.question === "function") {
+    return new Promise((resolve) => {
+      try {
+        if (typeof options.rl.resume === "function") options.rl.resume();
+      } catch (_) {}
+      options.rl.question("\x1b[1m\x1b[36mProceed with execution? [y/N]: \x1b[0m", (answer) => {
+        try {
+          if (typeof options.rl.pause === "function") options.rl.pause();
+        } catch (_) {}
+        const trimmed = (answer || "").trim().toLowerCase();
+        resolve(trimmed === "y" || trimmed === "yes");
+      });
+    });
+  }
 
   const rl = readline.createInterface({
     input: process.stdin,
