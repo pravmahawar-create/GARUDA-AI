@@ -1,4 +1,4 @@
-name: GARUDA Cloud Autonomous Learner
+name: GARUDA Cloud Self-Audit & Evolution Engine
 
 on:
   schedule:
@@ -8,11 +8,12 @@ on:
 
 permissions:
   contents: write
+  issues: write
 
 jobs:
-  learn:
+  self-audit-and-learn:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -24,18 +25,39 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '20'
+          cache: 'npm'
 
-      - name: Run GARUDA Cloud Learner (real public feeds only)
+      - name: Install dependencies
+        run: npm ci --include=dev --no-audit --no-fund
+
+      - name: Run GARUDA Real Self-Audit (syntax, 9 CLI suites, guardrails, secret scan, vite build)
+        id: audit
+        continue-on-error: true
+        run: node scripts/cloud/garuda-self-audit.js --with-build
+
+      - name: Run Ecosystem Feed Tracker (optional context)
+        continue-on-error: true
         run: node scripts/cloud/garuda-cloud-learner.js
 
-      - name: Commit updated cloud lessons (only if changed)
+      - name: Commit updated cloud health & lessons (only if changed)
         run: |
-          git config user.name "garuda-cloud-learner[bot]"
+          git config user.name "garuda-self-audit[bot]"
           git config user.email "garudaos.ai@gmail.com"
-          git add -f data/memory/cloud_lessons.jsonl data/memory/cloud_status.json
-          if git diff --cached --quiet -- data/memory/cloud_lessons.jsonl data/memory/cloud_status.json; then
-            echo "No new cloud lessons to commit."
+          git add -f data/memory/cloud_health.json data/memory/cloud_lessons.jsonl data/memory/cloud_status.json
+          if git diff --cached --quiet -- data/memory/cloud_health.json data/memory/cloud_lessons.jsonl data/memory/cloud_status.json; then
+            echo "No cloud health/lesson updates to commit."
             exit 0
           fi
-          git commit -m "chore(memory): sync verified cloud lessons [skip ci]"
+          git commit -m "chore(self-audit): update cloud health report & lessons [skip ci]"
           git push origin main
+
+      - name: Open GitHub Issue alert if any real defect is detected
+        if: steps.audit.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          BODY="$(cat data/memory/cloud_health.json)"
+          gh issue create \
+            --title "GARUDA Self-Audit Alert: Defect detected on main" \
+            --body "Automated self-audit caught failing check(s). Inspect and approve fix:\n\n\`\`\`json\n${BODY}\n\`\`\`" || true
+          exit 1
