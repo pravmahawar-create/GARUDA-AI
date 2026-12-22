@@ -30,12 +30,12 @@ jobs:
 
       - name: Commit updated cloud lessons (only if changed)
         run: |
-          if git diff --quiet -- data/memory/cloud_lessons.jsonl data/memory/cloud_status.json && [ -z "$(git ls-files --others --exclude-standard data/memory/cloud_lessons.jsonl data/memory/cloud_status.json)" ]; then
+          git config user.name "garuda-cloud-learner[bot]"
+          git config user.email "garudaos.ai@gmail.com"
+          git add -f data/memory/cloud_lessons.jsonl data/memory/cloud_status.json
+          if git diff --cached --quiet -- data/memory/cloud_lessons.jsonl data/memory/cloud_status.json; then
             echo "No new cloud lessons to commit."
             exit 0
           fi
-          git config user.name "garuda-cloud-learner[bot]"
-          git config user.email "garudaos.ai@gmail.com"
-          git add data/memory/cloud_lessons.jsonl data/memory/cloud_status.json
           git commit -m "chore(memory): sync verified cloud lessons [skip ci]"
           git push origin main
