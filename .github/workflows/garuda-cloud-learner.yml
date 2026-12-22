@@ -1,0 +1,41 @@
+name: GARUDA Cloud Autonomous Learner
+
+on:
+  schedule:
+    # Runs every 6 hours even when Founder's laptop is completely OFF (00:15, 06:15, 12:15, 18:15 UTC)
+    - cron: '15 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  learn:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Run GARUDA Cloud Learner (real public feeds only)
+        run: node scripts/cloud/garuda-cloud-learner.js
+
+      - name: Commit updated cloud lessons (only if changed)
+        run: |
+          if git diff --quiet -- data/memory/cloud_lessons.jsonl data/memory/cloud_status.json && [ -z "$(git ls-files --others --exclude-standard data/memory/cloud_lessons.jsonl data/memory/cloud_status.json)" ]; then
+            echo "No new cloud lessons to commit."
+            exit 0
+          fi
+          git config user.name "garuda-cloud-learner[bot]"
+          git config user.email "garudaos.ai@gmail.com"
+          git add data/memory/cloud_lessons.jsonl data/memory/cloud_status.json
+          git commit -m "chore(memory): sync verified cloud lessons [skip ci]"
+          git push origin main

@@ -2323,25 +2323,33 @@ function redactMemoryText(text, maxChars = 220) {
 function loadRecentLessons(limit = 6, options = {}) {
   try {
     const memoryDir = options.memoryDir || process.env.GARUDA_MEMORY_DIR || path.join(ROOT_DIR, "data", "memory");
-    const lessonsFile = options.lessonsFile || path.join(memoryDir, "lessons.jsonl");
-    if (!fs.existsSync(lessonsFile)) return [];
+    const lessonFiles = options.lessonsFile
+      ? [options.lessonsFile]
+      : [path.join(memoryDir, "cloud_lessons.jsonl"), path.join(memoryDir, "lessons.jsonl")];
     const maxItemChars = options.maxItemChars || 220;
-    const lines = fs.readFileSync(lessonsFile, "utf8").split(/\r?\n/).filter(Boolean);
     const seen = new Set();
     const unique = [];
-    for (let i = lines.length - 1; i >= 0 && unique.length < limit; i--) {
-      try {
-        const parsed = JSON.parse(lines[i]);
-        const rawText = parsed.lesson
-          ? String(parsed.lesson)
-          : (parsed.rule ? `${parsed.rule}${parsed.guardrail ? ` (${parsed.guardrail})` : ""}` : "");
-        const safeText = redactMemoryText(rawText, maxItemChars);
-        if (safeText && !seen.has(safeText.toLowerCase())) {
-          seen.add(safeText.toLowerCase());
-          const category = redactMemoryText(parsed.category || parsed.type || "LESSON", 24).toUpperCase() || "LESSON";
-          unique.push(`[${category}] ${safeText}`);
-        }
-      } catch (_) {}
+    for (const file of lessonFiles) {
+      if (!fs.existsSync(file)) continue;
+      const lines = fs.readFileSync(file, "utf8").split(/\r?\n/).filter(Boolean);
+      const isCloud = path.basename(file) === "cloud_lessons.jsonl";
+      const fileLimit = isCloud ? Math.min(2, limit) : limit;
+      let addedFromFile = 0;
+      for (let i = lines.length - 1; i >= 0 && unique.length < limit && addedFromFile < fileLimit; i--) {
+        try {
+          const parsed = JSON.parse(lines[i]);
+          const rawText = parsed.lesson
+            ? String(parsed.lesson)
+            : (parsed.rule ? `${parsed.rule}${parsed.guardrail ? ` (${parsed.guardrail})` : ""}` : "");
+          const safeText = redactMemoryText(rawText, maxItemChars);
+          if (safeText && !seen.has(safeText.toLowerCase())) {
+            seen.add(safeText.toLowerCase());
+            const category = redactMemoryText(parsed.category || parsed.type || (isCloud ? "CLOUD" : "LESSON"), 24).toUpperCase() || "LESSON";
+            unique.push(`[${category}] ${safeText}`);
+            addedFromFile++;
+          }
+        } catch (_) {}
+      }
     }
     return unique;
   } catch (_) {
