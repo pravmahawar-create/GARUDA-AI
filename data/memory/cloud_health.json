@@ -1,9 +1,31 @@
 {
-  "checkedAt": "2026-12-22T08:08:52.899Z",
-  "commit": "0f6d3d8",
-  "status": "HEALTHY",
-  "totalChecks": 32,
-  "passedChecks": 32,
-  "failedChecks": 0,
-  "failures": []
+  "checkedAt": "2026-12-22T19:23:00.859Z",
+  "commit": "201ebb0",
+  "status": "DEFECTS_DETECTED",
+  "totalChecks": 33,
+  "passedChecks": 30,
+  "failedChecks": 3,
+  "failures": [
+    {
+      "id": "test:src/cli/security.test.js",
+      "ok": false,
+      "durationMs": 33,
+      "exitCode": 1,
+      "errorTail": "ocess and Invoke-Expression wrappers\n\n--- Approval Logic Tests ---\n  ✔ ok  promptApproval auto-approves when flag set\n  ✔ ok  promptApproval rejects in non-interactive mode\n\n=== Summary ===\n  passed: 25\n  failed: 1\n  total:  26\n\n\n  ✖ FAIL B1: blocks UNC host escapes: Missing expected exception.\n\nCommand failed: /opt/hostedtoolcache/node/20.20.2/x64/bin/node src/cli/security.test.js\n  ✖ FAIL B1: blocks UNC host escapes: Missing expected exception."
+    },
+    {
+      "id": "test:src/cli/sessionManager.test.js",
+      "ok": false,
+      "durationMs": 33,
+      "exitCode": 1,
+      "errorTail": "e strictly equal:\n+ actual - expected\n\n+ 'session_1797967381317_371ce639'\n- 'session_1797967381317_58c1c907'\n                         ^\n\nCommand failed: /opt/hostedtoolcache/node/20.20.2/x64/bin/node src/cli/sessionManager.test.js\n  ✖ FAIL lists sessions ordered by update timestamp descending: Expected values to be strictly equal:\n+ actual - expected\n\n+ 'session_1797967381317_371ce639'\n- 'session_1797967381317_58c1c907'\n                         ^"
+    },
+    {
+      "id": "test:src/cli/garudaAgent.test.js",
+      "ok": false,
+      "durationMs": 954,
+      "exitCode": 1,
+      "errorTail": "s:391\n    triggerUncaughtException(err, true /* fromPromise */);\n    ^\n\nAssertionError [ERR_ASSERTION]: Expected live command output streaming via onCommandOutput\n    at /home/runner/work/GARUDA-AI/GARUDA-AI/src/cli/garudaAgent.test.js:699:12\n    at process.processTicksAndRejections (node:internal/process/task_queues:95:5) {\n  generatedMessage: false,\n  code: 'ERR_ASSERTION',\n  actual: false,\n  expected: true,\n  operator: '=='\n}\n\nNode.js v20.20.2"
+    }
+  ]
 }
