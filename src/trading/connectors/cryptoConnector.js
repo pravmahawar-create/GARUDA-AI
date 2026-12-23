@@ -130,12 +130,14 @@ class CryptoMarketDataConnector extends BaseMarketDataConnector {
         count: cached.length,
         provenanceHash: this.computeProvenanceHash(cached),
         sourceType: "CACHED_STORE",
+        isLive: false,
+        isSynthetic: false,
         isFresh: false,
         warning: "OFFLINE_FALLBACK_TO_CACHED_STORE"
       };
     }
 
-    // Default validated historical fallback fixture for offline testing
+    // Synthetic sine-wave fallback fixture for offline testing only (NOT real exchange history)
     const basePrice = symbol.includes("BTC") ? 62000 : symbol.includes("ETH") ? 3400 : 145;
     const now = Date.now();
     const bars = [];
@@ -149,8 +151,9 @@ class CryptoMarketDataConnector extends BaseMarketDataConnector {
         low: Number((p * 0.998).toFixed(2)),
         close: Number((p * 1.001).toFixed(2)),
         volume: Number((10 + Math.abs(Math.sin(i) * 5)).toFixed(2)),
-        source: "HISTORICAL_REPLAY",
-        isLive: false
+        source: "SYNTHETIC_CRYPTO_FIXTURE",
+        isLive: false,
+        isSynthetic: true
       });
     }
 
@@ -160,9 +163,11 @@ class CryptoMarketDataConnector extends BaseMarketDataConnector {
       bars,
       count: bars.length,
       provenanceHash: this.computeProvenanceHash(bars),
-      sourceType: "HISTORICAL_REPLAY",
+      sourceType: "SYNTHETIC_FALLBACK",
+      isLive: false,
+      isSynthetic: true,
       isFresh: false,
-      warning: "CACHED_HISTORICAL_REPLAY_ACTIVE"
+      warning: "SYNTHETIC_FALLBACK_ACTIVE_BINANCE_UNAVAILABLE"
     };
   }
 }

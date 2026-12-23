@@ -968,17 +968,33 @@ Capital protected. Profits locked!`;
           const opp = await daemon.radar.scanOpportunities(daemon.capital, tf);
           if (opp && opp.hasSuperAlpha && opp.advisoryMessage) {
             console.log('\n' + opp.advisoryMessage + '\n');
-            await daemon.notifier.sendMessage(opp.advisoryMessage);
+            await daemon.notifier.sendTradeAlert(opp.advisoryMessage, {
+              action: opp.topPick?.action || opp.action || 'BUY',
+              dataSource: opp.topPick?.dataSource || opp.dataSource || '',
+              isLive: opp.topPick?.isBrokerLive === true || opp.isLive === true,
+              isFallback: Boolean(opp.isFallback || opp.topPick?.isFallback),
+              isSynthetic: Boolean(opp.isSynthetic || opp.topPick?.isSynthetic)
+            }, false);
           }
         } catch (e) {}
       }
 
-      // 8. Fetch Full Institutional Context (VIX + 15m Macro Trend + Breadth + Option Chain)
+      // 8. Fetch Full Institutional Context (VIX + 15m Macro Trend + Breadth + Verified Option Chain)
       const vixData = await daemon.feed.fetchIndiaVix();
       const macro15m = await daemon.feed.fetchMacro15mTrend();
       const marketBreadth = daemon.feed.calculateMarketBreadth(hwCandles);
-      const optionChain = daemon.optionRadar.evaluateOptionChain(closedCandle.close, { vix: vixData.vix, macroTrend: macro15m.macroTrend });
-      const context = { vixData, macro15m, marketBreadth, optionChain };
+      const optionChain = await daemon.connectors.fetchNseOptionChain('NIFTY').catch(() => ({
+        isLive: false,
+        isSynthetic: true,
+        isFallback: true,
+        allowTelegramAlert: false,
+        dataSource: 'CALCULATED_FALLBACK',
+        dataFreshness: 'UNAVAILABLE'
+      }));
+      const liveOptionChainOnly = optionChain && optionChain.isLive === true && !optionChain.isSynthetic && !optionChain.isFallback
+        ? optionChain
+        : null;
+      const context = { vixData, macro15m, marketBreadth, optionChain: liveOptionChainOnly };
 
       // 9. Evaluate fresh Nifty setup ONLY when no NIFTY position is currently open
       const event = !daemon.currentPosition
@@ -1005,22 +1021,31 @@ Capital protected. Profits locked!`;
               bnfFallbackReason = moBnf.error || moBnf.dataSource;
             }
           }
-          const bnfSourceLine = bnfMotilalLtp !== null
-            ? `📡 *Live Spot LTP [MOTILAL]*: ₹${bnfMotilalLtp} | Candle Entry: ${formatDataSourceLabel('YAHOO_FINANCE_FALLBACK')}`
-            : `📡 *Data Source*: ${formatDataSourceLabel('YAHOO_FINANCE_FALLBACK')} (reason: ${bnfFallbackReason})`;
+          const bnfLivePrice = bnfMotilalLtp !== null ? bnfMotilalLtp : bnfEvent.spotEntry;
+          const bnfSourceTag = bnfMotilalLtp !== null ? 'MOTILAL_MOAPI' : 'YAHOO_FINANCE_FALLBACK';
           const bnfMsg =
-`🦅 *GARUDA SNIPER ALERT: BANK NIFTY ENTRY*
-⚡ *Action*: *BUY ${bnfEvent.contract}* | *Mode*: ${bnfBadge}
-📍 *BANKNIFTY Spot (Closed Bar) [${shortSourceTag('YAHOO_FINANCE_FALLBACK')}]*: ₹${bnfEvent.spotEntry} | Spot SL: ₹${bnfEvent.spotStopLoss} (${bnfSpotSlPts} pts) | Spot T1: ₹${bnfEvent.spotTarget1} (+${bnfSpotT1Pts} pts) | Spot T2: ₹${bnfEvent.spotTarget2} (+${bnfSpotT2Pts} pts)
-${bnfSourceLine}
-💰 *Est. Option LTP*: ~₹${bnfEvent.entryPremium} | SL: ₹${bnfEvent.stopLossPremium} | T1: ₹${bnfEvent.target1Premium} | T2: ₹${bnfEvent.target2Premium}
-⏰ *SNIPER ENTRY & EXIT PLAN*:
-• *Entry Window*: ${bnfEvent.timingPlan.entryWindow} (${bnfEvent.timingPlan.validForMinutes} min valid)
-• *Expected Hold / Exit*: ${bnfEvent.expectedHoldMinutes} (Target hit ya *${bnfEvent.timingPlan.thetaExitTime}* tak exit)
-📊 *Score*: ${bnfEvent.score}%
-🧠 *Driver*: ${bnfEvent.factors[0] || 'Bank Nifty Confluence'}`;
+`🦅 GARUDA QUANT — JHAKKAS TRADE ALERT
+⚡ ${bnfEvent.optionType === 'CE' ? 'BUY' : 'SELL'} (BANKNIFTY): ${bnfEvent.contract} | ${bnfBadge}
+
+• Live Price: ₹${bnfLivePrice} [${bnfSourceTag}]
+• Stop-Loss (SL): ₹${bnfEvent.spotStopLoss} (${bnfSpotSlPts} pts) | Opt SL: ₹${bnfEvent.stopLossPremium}
+• Target 1 (T1): ₹${bnfEvent.spotTarget1} (+${bnfSpotT1Pts} pts) | Target 2 (T2): ₹${bnfEvent.spotTarget2} (+${bnfSpotT2Pts} pts)
+• Entry Window: ${bnfEvent.timingPlan.entryWindow} (${bnfEvent.timingPlan.validForMinutes} min valid)
+• Expected Hold: ${bnfEvent.expectedHoldMinutes} (Max ${bnfEvent.timingPlan.thetaExitTime} tak exit)
+• Kyun Liya: ${bnfEvent.factors[0] || 'Bank Nifty Confluence'} (Score: ${bnfEvent.score}%)
+
+🛡️ Paper / Alert Only: Koi real money broker order nahi laga hai.`;
           console.log(bnfMsg);
-          await daemon.notifier.sendMessage(bnfMsg);
+          await daemon.notifier.sendTradeAlert(bnfMsg, {
+            action: bnfEvent.optionType === 'CE' ? 'BUY' : 'SELL',
+            price: bnfLivePrice,
+            dataSource: bnfSourceTag,
+            isLive: bnfMotilalLtp !== null,
+            isFallback: bnfMotilalLtp === null,
+            isSynthetic: false,
+            vixData,
+            optionChain: liveOptionChainOnly
+          }, false);
         }
       } catch (bnfErr) {
         console.warn('⚠️ Bank Nifty scan error:', bnfErr.message);
@@ -1050,34 +1075,36 @@ ${bnfSourceLine}
         const spotSlMove = Math.abs(pos.niftySpotEntry - pos.spotStopLoss).toFixed(0);
         const setupBadge = pos.setupType === 'MEAN_REVERSION_SCALP' ? 'Mean-Reversion Scalp' : 'Trend Momentum';
 
-        const niftySourceLine = niftyMotilalLtp !== null
-          ? `📡 *Live Spot LTP [MOTILAL]*: ₹${niftyMotilalLtp} | Candle Entry: ${formatDataSourceLabel('YAHOO_FINANCE_FALLBACK')}`
-          : `📡 *Data Source*: ${formatDataSourceLabel('YAHOO_FINANCE_FALLBACK')}${niftySpotFallbackReason ? ` (reason: ${niftySpotFallbackReason})` : ''}`;
-
+        const niftyLivePrice = niftyMotilalLtp !== null ? niftyMotilalLtp : pos.niftySpotEntry;
+        const niftySourceTag = niftyMotilalLtp !== null ? 'MOTILAL_MOAPI' : 'YAHOO_FINANCE_FALLBACK';
+        const niftyAction = pos.action.includes('CALL') ? 'BUY' : 'SELL';
         const msg =
-`🦅 *GARUDA SNIPER ALERT: NIFTY 50 ENTRY*
-⚡ *Action*: *BUY ${pos.contract}* (${lots} Lot = ${qty} Qty) | *Mode*: ${setupBadge}
-📍 *NIFTY Spot (Closed Bar) [${shortSourceTag('YAHOO_FINANCE_FALLBACK')}]*: ₹${pos.niftySpotEntry} | Spot SL: ₹${pos.spotStopLoss} (${spotSlMove} pts) | Spot T1: ₹${pos.spotTarget1} (+${spotT1Move} pts) | Spot T2: ₹${pos.spotTarget2} (+${spotT2Move} pts)
-${niftySourceLine}
-${premiumLine}
-🛑 *Dynamic Stop-Loss*: ₹${pos.stopLossPremium} (SL: ${slPts} pts | Risk: -₹${slRiskInr.toLocaleString('en-IN')})
-🎯 *Target 1*: ₹${pos.target1Premium} (+${t1Pts} pts / +₹${t1ProfitInr.toLocaleString('en-IN')} -> Trail SL to Cost)
-🏁 *Target 2*: ₹${pos.target2Premium} (+${t2Pts} pts / +₹${t2ProfitInr.toLocaleString('en-IN')})
-🚀 *Monster Runner*: Up to ₹${pos.monsterTargetPremium} (+${monsterPts} pts / +₹${monsterProfitInr.toLocaleString('en-IN')})
-⏰ *SNIPER ENTRY & EXIT PLAN*:
-• *Entry Window*: ${tp.entryWindow} (${tp.validForMinutes} min valid — iske baad chase mat karein)
-• *Expected Hold / Exit*: ${pos.expectedHoldMinutes || '10–25 min'} (Target hit ya *${tp.thetaExitTime}* tak exit)
-• *Active Session*: ${tp.sessionLabel} (${tp.sessionRemainingMins}m baaki)
-📊 *Score*: ${pos.score}%
-🧠 *Institutional Drivers*:
-• ${pos.factors[0] || 'Technical Confluence'}
-• ${pos.factors[1] || 'Heavyweights Institutional Confluence'}
-${pos.optionChain ? `📊 *Option Chain*: PCR ${pos.optionChain.pcr} [${pos.optionChain.sentiment}]` : ''}
-${pos.macro15m ? `🧭 *Macro Matrix*: ${pos.macro15m.summary}` : ''}
-🔒 *Daily Lock Target*: +₹${daemon.dailyTarget.toLocaleString('en-IN')}`;
+`🦅 GARUDA QUANT — JHAKKAS TRADE ALERT
+⚡ ${niftyAction} (NIFTY 50): ${pos.contract} (${lots} Lot = ${qty} Qty) | ${setupBadge}
+
+• Live Price: ₹${niftyLivePrice} [${niftySourceTag}]
+• Stop-Loss (SL): ₹${pos.spotStopLoss} (${spotSlMove} pts) | Opt SL: ₹${pos.stopLossPremium} (-₹${slRiskInr.toLocaleString('en-IN')})
+• Target 1 (T1): ₹${pos.spotTarget1} (+${spotT1Move} pts) | Target 2 (T2): ₹${pos.spotTarget2} (+${spotT2Move} pts)
+• Runner: Opt up to ₹${pos.monsterTargetPremium} (+${monsterPts} pts / +₹${monsterProfitInr.toLocaleString('en-IN')})
+• Entry Window: ${tp.entryWindow} (${tp.validForMinutes} min valid)
+• Expected Hold: ${pos.expectedHoldMinutes || '10–25 min'} (Max ${tp.thetaExitTime} tak exit)
+• Kyun Liya: ${pos.factors[0] || 'Technical Confluence'} (Score: ${pos.score}%)
+${pos.optionChain ? `• Live Option Chain: PCR ${pos.optionChain.pcr} [${pos.optionChain.sentiment}]` : ''}
+• Daily Lock Target: +₹${daemon.dailyTarget.toLocaleString('en-IN')}
+
+🛡️ Paper / Alert Only: Koi real money broker order nahi laga hai.`;
 
         console.log(msg);
-        await daemon.notifier.sendMessage(msg);
+        await daemon.notifier.sendTradeAlert(msg, {
+          action: niftyAction,
+          price: niftyLivePrice,
+          dataSource: niftySourceTag,
+          isLive: niftyMotilalLtp !== null,
+          isFallback: niftyMotilalLtp === null,
+          isSynthetic: false,
+          vixData,
+          optionChain: liveOptionChainOnly
+        }, false);
 
         if (daemon.broker) {
           if (daemon.motilalLiveEnabled && daemon.executionEngine) {

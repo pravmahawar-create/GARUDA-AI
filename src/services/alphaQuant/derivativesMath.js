@@ -170,7 +170,7 @@ class DerivativesMath {
     const riskPercentPerTrade = config.riskPercentPerTrade || 0.015; // 1.5% max risk per trade
     const maxDailyRiskPercent = config.maxDailyRiskPercent || 0.030; // 3.0% max daily drawdown
     const targetDailyReturnPercent = config.targetDailyReturnPercent || 0.035; // 3.5% daily profit lock
-    const lotSize = config.lotSize || 25;
+    const lotSize = Number(config.lotSize || process.env.NIFTY_LOT_SIZE || 65); // Dynamic NSE NIFTY 50 lot size (env-overridable)
 
     // Maximum risk allowance for this single trade in Rupees
     const maxTradeRiskInr = totalCapital * riskPercentPerTrade;

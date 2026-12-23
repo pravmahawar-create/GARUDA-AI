@@ -18,9 +18,9 @@ class IndianCurrencyForexMarketDataConnector extends BaseMarketDataConnector {
         "NSE:GBPINR",
         "NSE:JPYINR"
       ],
-      sourceType: options.sourceType || "HISTORICAL_REPLAY"
+      sourceType: options.sourceType || "SYNTHETIC_FALLBACK"
     });
-    this.status = "REGULATED_HISTORICAL_ACTIVE";
+    this.status = "SYNTHETIC_FALLBACK_ACTIVE";
   }
 
   isOffshoreForexBlocked(symbol) {
@@ -48,7 +48,9 @@ class IndianCurrencyForexMarketDataConnector extends BaseMarketDataConnector {
       throw new Error(`UNAUTHORIZED_CURRENCY_DERIVATIVE: ${symbol} is not permitted under domestic exchange rules.`);
     }
 
-    const bars = this._getVerifiedCurrencyBars(symbol, timeframe, options);
+    this.sourceType = "SYNTHETIC_FALLBACK";
+    this.status = "SYNTHETIC_FALLBACK_ACTIVE";
+    const bars = this._generateSyntheticCurrencyBars(symbol, timeframe, options);
     this.lastSuccessfulSync = new Date().toISOString();
     this.candleCache.set(`${symbol}:${timeframe}`, bars);
 
@@ -58,13 +60,15 @@ class IndianCurrencyForexMarketDataConnector extends BaseMarketDataConnector {
       bars,
       count: bars.length,
       provenanceHash: this.computeProvenanceHash(bars),
-      sourceType: "HISTORICAL_REPLAY",
+      sourceType: "SYNTHETIC_FALLBACK",
+      isLive: false,
+      isSynthetic: true,
       regulatoryCompliance: "FEMA_RBI_COMPLIANT_NSE_ETCD",
-      status: "VERIFIED"
+      status: "SYNTHETIC_FALLBACK"
     };
   }
 
-  _getVerifiedCurrencyBars(symbol, timeframe, options) {
+  _generateSyntheticCurrencyBars(symbol, timeframe, options) {
     let baseRate = 83.95;
     if (symbol.includes("EURINR")) baseRate = 91.20;
     else if (symbol.includes("GBPINR")) baseRate = 108.50;
@@ -91,8 +95,9 @@ class IndianCurrencyForexMarketDataConnector extends BaseMarketDataConnector {
         low,
         close,
         volume,
-        source: "NSE_CURRENCY_HISTORICAL_ARCHIVE",
-        isLive: false
+        source: "SYNTHETIC_CURRENCY_FIXTURE",
+        isLive: false,
+        isSynthetic: true
       });
     }
 

@@ -251,6 +251,7 @@ class DailyMarketAdvisor {
     const bankCtx = bankNifty1h.length >= 30 ? analyzeMarketContext(bankNifty1h, { adxThreshold: 22 }) : { valid: false };
 
     const vixVal = vixData && typeof vixData.vix === 'number' ? Number(vixData.vix.toFixed(2)) : null;
+    const vixIsFallback = Boolean(!vixData || vixData.isFallback === true || vixData.isLive === false || vixVal === null);
     const moodInfo = classifyMoodHindi(niftyCtx, vixVal || 14);
 
     // Data freshness check: 10-min stale rule applies ONLY during market hours (09:15-15:30 IST, trading days)
@@ -426,6 +427,9 @@ class DailyMarketAdvisor {
 
     const maxLossFooter = await resolveMaxLossFooter(options);
 
+    const isVerifiedLivePlan = freshnessLabel === 'VERIFIED' && !vixIsFallback && niftyCtx.valid === true;
+    const allowTelegramAlert = isVerifiedLivePlan && decision === 'TRADE';
+
     const plan = {
       dateStr,
       sessionStatus,
@@ -443,6 +447,12 @@ class DailyMarketAdvisor {
       nifty: niftyLevel,
       bankNifty: bankNiftyLevel,
       vixVal,
+      vixIsFallback,
+      dataSource: isVerifiedLivePlan ? 'YAHOO_REALTIME' : 'MARKET_DATA_FALLBACK_OR_NON_LIVE',
+      isLive: isVerifiedLivePlan,
+      isFallback: !isVerifiedLivePlan,
+      isSynthetic: false,
+      allowTelegramAlert,
       globalCues: { sp500Pct: spLast, goldUsd: goldLast, usdInr: usdInrLast },
       buyOpportunities: buyOpportunities.slice(0, 2),
       sellOpportunities: sellOpportunities.slice(0, 2),

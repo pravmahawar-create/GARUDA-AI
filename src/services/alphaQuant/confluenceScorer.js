@@ -14,7 +14,7 @@ class ConfluenceScorer {
    */
   evaluateSetup(currentCandle, history, benchmarkCandle = null, options = {}) {
     if (!currentCandle || !history || history.length < 20) {
-      return { isQualified: false, score: 0, reason: 'Insufficient historical data' };
+      return { isQualified: false, score: 0, reason: 'Insufficient historical data', factors: [] };
     }
 
     const {
@@ -43,7 +43,8 @@ class ConfluenceScorer {
           score: 0,
           direction: 'NEUTRAL',
           action: 'HOLD',
-          reason: 'Outside high-conviction institutional window (Avoiding opening chop & lunch lull)'
+          reason: 'Outside high-conviction institutional window (Avoiding opening chop & lunch lull)',
+          factors: []
         };
       }
     }
@@ -318,16 +319,16 @@ class ConfluenceScorer {
       }
     }
 
-    // Factor 6: ADX Trend Strength & Mean-Reversion Co-existence
+    // Factor 6: ADX Trend Strength & Chop Guard (aligned with docs/preregistration-GQ-INTRADAY-002.md: ADX < 22)
     const adx = currentCandle.adx;
-    const minAdx = options.minAdx !== undefined ? Number(options.minAdx) : 18;
-    const allowMeanReversion = options.allowMeanReversion !== undefined ? Boolean(options.allowMeanReversion) : true;
+    const minAdx = options.minAdx !== undefined ? Number(options.minAdx) : 22;
+    const allowMeanReversion = options.allowMeanReversion !== undefined ? Boolean(options.allowMeanReversion) : false;
     const isLowAdxChop = (adx != null && adx < minAdx);
     if (isLowAdxChop && (!allowMeanReversion || (!isBullReversal && !isBearReversal))) {
       bullScore = 0;
       bearScore = 0;
-      bullFactors.push(`CHOP GUARD: Low Directional Strength (ADX: ${adx} < ${minAdx})`);
-      bearFactors.push(`CHOP GUARD: Low Directional Strength (ADX: ${adx} < ${minAdx})`);
+      bullFactors.push(`HARD VETO: Market in Consolidation Chop (ADX: ${adx} < ${minAdx})`);
+      bearFactors.push(`HARD VETO: Market in Consolidation Chop (ADX: ${adx} < ${minAdx})`);
     } else {
       if (isLowAdxChop) {
         // Trend momentum paused in chop, allow mean-reversion reversal scalps
@@ -530,7 +531,7 @@ class ConfluenceScorer {
       riskAmount = Number((close - stopLoss).toFixed(2));
       // Guard against abnormal risk (0.07% floor for 3m/5m intraday scalps up to 2.5% cap)
       if (riskAmount < close * 0.0007 || riskAmount > close * 0.025) {
-        return { isQualified: false, score: 0, reason: 'Risk amount outside safe parameters' };
+        return { isQualified: false, score: 0, reason: 'Risk amount outside safe parameters', factors };
       }
       target1 = Number((close + riskAmount * 0.9).toFixed(2)); // Quick 1:1 Partial Profit & Breakeven Lock
       target2 = Number((close + riskAmount * 1.8).toFixed(2)); // 1:1.8 R:R Jackpot
@@ -538,7 +539,7 @@ class ConfluenceScorer {
       stopLoss = Number((swingHigh + (effectiveAtr * 0.35)).toFixed(2));
       riskAmount = Number((stopLoss - close).toFixed(2));
       if (riskAmount < close * 0.0007 || riskAmount > close * 0.025) {
-        return { isQualified: false, score: 0, reason: 'Risk amount outside safe parameters' };
+        return { isQualified: false, score: 0, reason: 'Risk amount outside safe parameters', factors };
       }
       target1 = Number((close - riskAmount * 0.9).toFixed(2));
       target2 = Number((close - riskAmount * 1.8).toFixed(2));

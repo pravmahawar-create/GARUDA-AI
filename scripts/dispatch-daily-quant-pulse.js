@@ -14,7 +14,32 @@ async function generateAndDispatchPulse() {
   const advisor = new DailyMarketAdvisor();
   const { plan, message } = await advisor.generateDailyPlan();
 
-  console.log(`Dispatching Daily Market Plan (${plan.decision} | Data: ${plan.freshnessLabel}) to Telegram...`);
+  const gate = notifier.evaluateRealDataAlertGate({
+    decision: plan.decision,
+    dataSource: plan.dataSource,
+    dataFreshness: plan.freshnessLabel,
+    isLive: plan.isLive,
+    isFallback: plan.isFallback,
+    isSynthetic: plan.isSynthetic,
+    allowTelegramAlert: plan.allowTelegramAlert,
+    vixData: plan.vixIsFallback ? { isFallback: true, isLive: false, dataSource: 'VIX_FALLBACK_DEFAULT' } : { isFallback: false, isLive: true, dataSource: 'YAHOO_INDIAVIX' }
+  }, {
+    requireVerifiedLiveSource: true,
+    requireActionableSignal: true
+  });
+
+  if (!gate.allowed) {
+    console.log(`🚫 [DailyPulse] Telegram dispatch suppressed by strict real-data gate (${gate.reason} | decision=${plan.decision} | data=${plan.freshnessLabel}). Logged locally only.`);
+    return {
+      success: true,
+      suppressed: true,
+      blockedByRealDataGate: true,
+      reason: gate.reason,
+      plan
+    };
+  }
+
+  console.log(`Dispatching verified Daily Market Plan (${plan.decision} | Data: ${plan.freshnessLabel} | Source: ${plan.dataSource}) to Telegram...`);
   const res = await notifier.sendMessage(message, false);
   console.log('Dispatch result:', JSON.stringify(res));
   return { ...res, plan };

@@ -85,7 +85,8 @@ const DEFAULT_SECTOR_MAP = Object.freeze({
   'KPITTECH.NS': 'IT & Software',
 
   // Auto & Mobility
-  'TATAMOTORS.NS': 'Auto & Mobility',
+  'TMPV.NS': 'Auto & Mobility',
+  'TMCV.NS': 'Auto & Mobility',
   'MARUTI.NS': 'Auto & Mobility',
   'M&M.NS': 'Auto & Mobility',
   'ASHOKLEY.NS': 'Auto & Mobility',

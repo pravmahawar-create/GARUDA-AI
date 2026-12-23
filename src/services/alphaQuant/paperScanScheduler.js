@@ -64,6 +64,28 @@ function readPendingPaperSignals(forwardLogPath) {
   return readForwardSignalStates(forwardLogPath).pending;
 }
 
+function toIstDateKey(tsSec) {
+  return new Date((tsSec + 330 * 60) * 1000).toISOString().slice(0, 10);
+}
+
+function readLastScannedBarDateIst(runLogPath) {
+  if (!runLogPath || !fs.existsSync(runLogPath)) return null;
+  const lines = fs.readFileSync(runLogPath, 'utf8').split('\n').map(l => l.trim()).filter(Boolean);
+  let last = null;
+  for (const line of lines) {
+    try {
+      const rec = JSON.parse(line);
+      if (rec.scanned === true) {
+        const d = rec.scannedBarDateIst !== undefined ? rec.scannedBarDateIst : rec.dateIst;
+        if (d && (!last || d > last)) last = d;
+      }
+    } catch {
+      // ignore malformed line
+    }
+  }
+  return last;
+}
+
 class PaperScanScheduler {
   constructor(options = {}) {
     this.dataFeed = options.dataFeed || new MarketDataFeed();
@@ -144,35 +166,76 @@ class PaperScanScheduler {
       }
     }
 
-    // 3. Scan for NEW setups strictly POST_MARKET (16:00 IST) on today's closed daily bar `t`
-    const shouldScan = sessionStatus.session === 'POST_MARKET';
-    if (shouldScan) {
-      let niftyBars = [];
+    // 3. Scan for NEW setups on the latest strictly CLOSED daily bar `t`
+    //    - POST_MARKET: today's daily bar (barDateIst <= sessionStatus.dateKey) is closed.
+    //    - PRE_MARKET / MARKET_HOURS / CLOSED_WEEKEND_HOLIDAY (catch-up): only allow catch-up scan
+    //      on strictly closed daily bars (barDateIst < sessionStatus.dateKey during active trading days)
+    //      if that bar date has not already been scanned (prevents look-ahead bias & duplicate scans).
+    const allowCatchUp = options.catchUp !== false;
+    const isPostMarket = sessionStatus.session === 'POST_MARKET';
+    const lastScannedBarDateIst = readLastScannedBarDateIst(this.runLogPath);
+
+    let niftyBars = [];
+    let closedNiftyBars = [];
+    let lastClosedBarDateIst = null;
+    let isCatchUp = false;
+    let shouldScan = isPostMarket;
+
+    if (isPostMarket || allowCatchUp) {
       try {
         niftyBars = await this.dataFeed.fetchCandles(BENCHMARK_SYMBOL, '1d', '6mo');
       } catch {
         niftyBars = [];
       }
 
+      const mustBeStrictlyBeforeToday = sessionStatus.session === 'PRE_MARKET' || sessionStatus.session === 'MARKET_HOURS';
+      closedNiftyBars = niftyBars.filter(b => {
+        if (!b || !Number.isFinite(b.timestamp)) return false;
+        const barDateIst = toIstDateKey(b.timestamp);
+        return mustBeStrictlyBeforeToday ? barDateIst < sessionStatus.dateKey : barDateIst <= sessionStatus.dateKey;
+      });
+
+      if (closedNiftyBars.length > 0) {
+        lastClosedBarDateIst = toIstDateKey(closedNiftyBars[closedNiftyBars.length - 1].timestamp);
+      }
+
+      if (!isPostMarket && allowCatchUp && lastClosedBarDateIst) {
+        if (!lastScannedBarDateIst || lastClosedBarDateIst > lastScannedBarDateIst) {
+          shouldScan = true;
+          isCatchUp = true;
+        }
+      }
+    }
+
+    let didScan = false;
+    if (shouldScan) {
       const activeStates = readForwardSignalStates(this.forwardLogPath);
       const occupiedSymbols = new Set([
         ...activeStates.open.map(s => s.symbol),
         ...activeStates.pending.map(s => s.symbol)
       ]);
 
-      if (niftyBars.length >= 30) {
+      const mustBeStrictlyBeforeToday = sessionStatus.session === 'PRE_MARKET' || sessionStatus.session === 'MARKET_HOURS';
+
+      if (closedNiftyBars.length >= 30) {
+        didScan = true;
         for (const item of this.universe) {
           if (occupiedSymbols.has(item.symbol) || closedSymbolsThisCycle.has(item.symbol)) continue;
-          let stockBars = [];
+          let rawStockBars = [];
           try {
-            stockBars = await this.dataFeed.fetchCandles(item.symbol, '1d', '6mo');
+            rawStockBars = await this.dataFeed.fetchCandles(item.symbol, '1d', '6mo');
           } catch {
             continue;
           }
-          if (!stockBars || stockBars.length < 30) continue;
+          const stockBars = rawStockBars.filter(b => {
+            if (!b || !Number.isFinite(b.timestamp)) return false;
+            const barDateIst = toIstDateKey(b.timestamp);
+            return mustBeStrictlyBeforeToday ? barDateIst < sessionStatus.dateKey : barDateIst <= sessionStatus.dateKey;
+          });
+          if (stockBars.length < 30) continue;
 
           const lastBar = stockBars[stockBars.length - 1];
-          const causalNifty = niftyBars.filter(b => b.timestamp <= lastBar.timestamp);
+          const causalNifty = closedNiftyBars.filter(b => b.timestamp <= lastBar.timestamp);
           if (causalNifty.length < 30) continue;
 
           const evalRes = evaluateSelectiveSetup(item.symbol, stockBars, causalNifty, {
@@ -200,6 +263,7 @@ class PaperScanScheduler {
               calibratedProb: evalRes.calibratedProb,
               niftyAdx14,
               adx_ge_22: adxGe22,
+              isCatchUp,
               createdAt: now.toISOString()
             });
             pendingSignals.push(record);
@@ -217,12 +281,14 @@ class PaperScanScheduler {
       now
     });
 
-    if (this.runLogPath && !sessionStatus.isClosed || shouldScan) {
+    if (this.runLogPath && (!sessionStatus.isClosed || didScan)) {
       fs.mkdirSync(path.dirname(this.runLogPath), { recursive: true });
       fs.appendFileSync(this.runLogPath, JSON.stringify({
         dateIst: sessionStatus.dateKey,
+        scannedBarDateIst: didScan ? lastClosedBarDateIst : null,
         session: sessionStatus.session,
-        scanned: shouldScan,
+        scanned: didScan,
+        isCatchUp: didScan ? isCatchUp : false,
         pendingCount: pendingSignals.length,
         openedCount: openedSignals.length,
         closedCount: closedOutcomes.length,
@@ -233,7 +299,9 @@ class PaperScanScheduler {
     return {
       mode: 'PAPER_ONLY',
       session: sessionStatus.session,
-      scanned: shouldScan,
+      scanned: didScan,
+      isCatchUp: didScan ? isCatchUp : false,
+      scannedBarDateIst: didScan ? lastClosedBarDateIst : null,
       pendingCount: pendingSignals.length,
       openedCount: openedSignals.length,
       closedCount: closedOutcomes.length,
