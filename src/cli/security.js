@@ -317,6 +317,9 @@ function classifyCommand(cmd) {
   return worstClassification;
 }
 
+// Per-readline approval queue to serialize concurrent promptApproval calls sharing the same rl
+const _rlApprovalQueues = new WeakMap();
+
 /**
  * Prompts user for interactive confirmation if CONFIRM_REQUIRED.
  * Resolves to true if approved, false otherwise.
@@ -326,8 +329,14 @@ async function promptApproval(command, reason, options = {}) {
   // If auto-approve flag provided (e.g. programmatically trusted test context)
   if (options.autoApprove === true) return true;
 
-  // Check if interactive TTY is available
-  const isInteractive = Boolean(process.stdin.isTTY && process.stdout.isTTY && !options.nonInteractive);
+  // Already aborted by caller
+  if (options.signal && options.signal.aborted) return false;
+
+  // Check if interactive TTY is available (allow explicit options.rl in test/custom stream contexts)
+  const hasCustomRl = Boolean(options.rl && typeof options.rl.question === "function");
+  const isInteractive = hasCustomRl
+    ? !options.nonInteractive
+    : Boolean(process.stdin.isTTY && process.stdout.isTTY && !options.nonInteractive);
 
   if (!isInteractive) {
     return false; // Safe default: never hang or blindly execute in headless environments
@@ -335,42 +344,125 @@ async function promptApproval(command, reason, options = {}) {
 
   const cwd = options.cwd || process.cwd();
 
-  console.log("\n\x1b[33m" + "=".repeat(70) + "\x1b[0m");
-  console.log("\x1b[1m\x1b[33m⚠️  GARUDA APPROVAL REQUIRED\x1b[0m");
-  console.log("\x1b[33m" + "=".repeat(70) + "\x1b[0m");
-  console.log(`\x1b[1mCommand:\x1b[0m           ${command}`);
-  console.log(`\x1b[1mRisk Assessment:\x1b[0m   ${reason}`);
-  console.log(`\x1b[1mWorking Directory:\x1b[0m ${cwd}\n`);
+  const runPrompt = () => {
+    if (options.signal && options.signal.aborted) {
+      return Promise.resolve(false);
+    }
 
-  // If an existing readline.Interface is passed (e.g. from REPL), reuse it without stdin contention
-  if (options.rl && typeof options.rl.question === "function") {
-    return new Promise((resolve) => {
-      try {
-        if (typeof options.rl.resume === "function") options.rl.resume();
-      } catch (_) {}
-      options.rl.question("\x1b[1m\x1b[36mProceed with execution? [y/N]: \x1b[0m", (answer) => {
+    console.log("\n\x1b[33m" + "=".repeat(70) + "\x1b[0m");
+    console.log("\x1b[1m\x1b[33m⚠️  GARUDA APPROVAL REQUIRED\x1b[0m");
+    console.log("\x1b[33m" + "=".repeat(70) + "\x1b[0m");
+    console.log(`\x1b[1mCommand:\x1b[0m           ${command}`);
+    console.log(`\x1b[1mRisk Assessment:\x1b[0m   ${reason}`);
+    console.log(`\x1b[1mWorking Directory:\x1b[0m ${cwd}\n`);
+
+    // If an existing readline.Interface is passed (e.g. from REPL), reuse it without stdin contention
+    if (hasCustomRl) {
+      const rl = options.rl;
+      if (rl.closed) {
+        return Promise.resolve(false);
+      }
+      const isNativeRl = rl instanceof readline.Interface;
+      const qController = isNativeRl ? new AbortController() : null;
+      return new Promise((resolve) => {
+        let settled = false;
+        const finish = (value) => {
+          if (settled) return;
+          settled = true;
+          if (qController && !qController.signal.aborted) {
+            qController.abort();
+          }
+          if (typeof rl.off === "function") {
+            rl.off("close", onClose);
+          } else if (typeof rl.removeListener === "function") {
+            rl.removeListener("close", onClose);
+          }
+          if (options.signal) {
+            options.signal.removeEventListener("abort", onAbort);
+          }
+          try {
+            if (!rl.closed && typeof rl.pause === "function") rl.pause();
+          } catch (_) {}
+          resolve(value);
+        };
+        const onClose = () => finish(false);
+        const onAbort = () => finish(false);
+
+        if (typeof rl.once === "function") {
+          rl.once("close", onClose);
+        }
+        if (options.signal) {
+          options.signal.addEventListener("abort", onAbort, { once: true });
+        }
+
         try {
-          if (typeof options.rl.pause === "function") options.rl.pause();
+          if (typeof rl.resume === "function") rl.resume();
         } catch (_) {}
+
+        try {
+          const promptText = "\x1b[1m\x1b[36mProceed with execution? [y/N]: \x1b[0m";
+          const onAnswer = (answer) => {
+            const trimmed = (answer || "").trim().toLowerCase();
+            finish(trimmed === "y" || trimmed === "yes");
+          };
+          if (qController) {
+            rl.question(promptText, { signal: qController.signal }, onAnswer);
+          } else {
+            rl.question(promptText, onAnswer);
+          }
+        } catch (_) {
+          finish(false);
+        }
+      });
+    }
+
+    const rl = readline.createInterface({
+      input: process.stdin,
+      output: process.stdout
+    });
+    const qController = new AbortController();
+
+    return new Promise((resolve) => {
+      let settled = false;
+      const finish = (value) => {
+        if (settled) return;
+        settled = true;
+        if (!qController.signal.aborted) {
+          qController.abort();
+        }
+        rl.off("close", onClose);
+        if (options.signal) {
+          options.signal.removeEventListener("abort", onAbort);
+        }
+        try {
+          if (!rl.closed) rl.close();
+        } catch (_) {}
+        resolve(value);
+      };
+      const onClose = () => finish(false);
+      const onAbort = () => finish(false);
+
+      rl.once("close", onClose);
+      if (options.signal) {
+        options.signal.addEventListener("abort", onAbort, { once: true });
+      }
+
+      rl.question("\x1b[1m\x1b[36mProceed with execution? [y/N]: \x1b[0m", { signal: qController.signal }, (answer) => {
         const trimmed = (answer || "").trim().toLowerCase();
-        resolve(trimmed === "y" || trimmed === "yes");
+        finish(trimmed === "y" || trimmed === "yes");
       });
     });
+  };
+
+  // Serialize concurrent promptApproval calls sharing the same rl instance
+  if (hasCustomRl && typeof options.rl === "object") {
+    const prev = _rlApprovalQueues.get(options.rl) || Promise.resolve();
+    const next = prev.then(runPrompt, runPrompt);
+    _rlApprovalQueues.set(options.rl, next.then(() => undefined, () => undefined));
+    return next;
   }
 
-  const rl = readline.createInterface({
-    input: process.stdin,
-    output: process.stdout
-  });
-
-  return new Promise((resolve) => {
-    rl.question("\x1b[1m\x1b[36mProceed with execution? [y/N]: \x1b[0m", (answer) => {
-      rl.close();
-      const trimmed = (answer || "").trim().toLowerCase();
-      const approved = trimmed === "y" || trimmed === "yes";
-      resolve(approved);
-    });
-  });
+  return runPrompt();
 }
 
 module.exports = {

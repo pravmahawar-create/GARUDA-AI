@@ -29,6 +29,7 @@ const { EvolutionDetector, EvolutionMemory } = require("./selfEvolution");
 const systemDoctorEngine = require("./systemDoctorEngine");
 const { VoiceBridge } = require("./voiceBridge");
 const { RemoteBridge } = require("./remoteBridge");
+const imageAttachment = require("./imageAttachment");
 
 // Set Process & Terminal Window Title to GARUDA
 try {
@@ -171,7 +172,7 @@ AVAILABLE TOOLS:
    Format: <action name="find_files">{"query": "keyword"}</action>
 10. web_fetch: Fetch and read any public web/social-media URL or API endpoint.
    Format: <action name="web_fetch">{"url": "https://example.com"}</action>
-11. read_image: Inspect a screenshot, UI design, or image file via multimodal vision.
+11. read_image: Inspect a screenshot, UI design, or image file via multimodal vision. If the user provides an external image path (Desktop/Downloads/etc.), the CLI auto-stages it into .garuda/images/ and provides the relative path — or advise the user to run /image <path> or /image clip (Win+Shift+S). Never tell the user to manually copy images into assets/.
    Format: <action name="read_image">{"filePath": "screenshot.png", "question": "What UI bugs are visible?"}</action>
 12. browser_action: Persistent Puppeteer Chrome browser automation (.garuda/browser-profile) supporting open, search, extract, screenshot, inspect_page, click, type, scroll, wait, upload, download. Sensitive/public-post/purchase actions require CONFIRM_REQUIRED approval.
    Format: <action name="browser_action">{"action": "inspect_page", "url": "https://garudaos.in"}</action>
@@ -592,6 +593,28 @@ class ToolRunner {
 
     const timeoutMs = options.timeoutMs || 120000;
     const onOutput = typeof options.onOutput === "function" ? options.onOutput : null;
+    const signal = options.signal || null;
+
+    if (signal && signal.aborted) {
+      return `Command cancelled (aborted before execution): ${cleanCmd}`;
+    }
+
+    const killProcessTree = (child) => {
+      if (!child) return;
+      if (process.platform === "win32" && child.pid) {
+        try {
+          execFileSync("taskkill", ["/T", "/F", "/PID", String(child.pid)], {
+            stdio: "ignore",
+            timeout: 5000,
+            windowsHide: true
+          });
+          return;
+        } catch (_) {}
+      }
+      try { child.kill("SIGKILL"); } catch (_) {
+        try { child.kill(); } catch (_) {}
+      }
+    };
 
     return new Promise((resolve) => {
       let stdout = "";
@@ -599,41 +622,74 @@ class ToolRunner {
       let settled = false;
       const maxBuf = 2 * 1024 * 1024;
 
-      const child = spawn("powershell.exe", ["-NoProfile", "-Command", cleanCmd], {
+      const child = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", cleanCmd], {
         cwd: options.rootDir || ROOT_DIR,
+        stdio: ["ignore", "pipe", "pipe"],
         windowsHide: true
       });
 
-      const timer = setTimeout(() => {
+      let timer = null;
+      const cleanup = () => {
+        if (timer) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        if (signal) {
+          signal.removeEventListener("abort", onAbort);
+        }
+      };
+
+      const onAbort = () => {
         if (settled) return;
         settled = true;
-        try { child.kill(); } catch (_) {}
+        cleanup();
+        killProcessTree(child);
+        resolve(`Command cancelled (aborted by user):\nSTDOUT: ${truncateHeadTail(stdout.trim(), 2000)}\nSTDERR: ${truncateHeadTail(stderr.trim(), 2000)}`);
+      };
+
+      if (signal) {
+        if (signal.aborted) {
+          onAbort();
+          return;
+        }
+        signal.addEventListener("abort", onAbort, { once: true });
+      }
+
+      timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        killProcessTree(child);
         resolve(`Command failed (Timed out after ${timeoutMs}ms):\nSTDOUT: ${truncateHeadTail(stdout.trim(), 2000)}\nSTDERR: ${truncateHeadTail(stderr.trim(), 2000)}`);
       }, timeoutMs);
 
-      child.stdout.on("data", (chunk) => {
-        const text = chunk.toString("utf8");
-        if (stdout.length < maxBuf) stdout += text;
-        if (onOutput) onOutput(text, "stdout");
-      });
+      if (child.stdout) {
+        child.stdout.on("data", (chunk) => {
+          const text = chunk.toString("utf8");
+          if (stdout.length < maxBuf) stdout += text;
+          if (onOutput) onOutput(text, "stdout");
+        });
+      }
 
-      child.stderr.on("data", (chunk) => {
-        const text = chunk.toString("utf8");
-        if (stderr.length < maxBuf) stderr += text;
-        if (onOutput) onOutput(text, "stderr");
-      });
+      if (child.stderr) {
+        child.stderr.on("data", (chunk) => {
+          const text = chunk.toString("utf8");
+          if (stderr.length < maxBuf) stderr += text;
+          if (onOutput) onOutput(text, "stderr");
+        });
+      }
 
       child.on("error", (err) => {
         if (settled) return;
         settled = true;
-        clearTimeout(timer);
+        cleanup();
         resolve(`Command failed (Exit code: 1):\nSTDOUT: ${truncateHeadTail(stdout.trim(), 2000)}\nSTDERR: ${err.message}`);
       });
 
       child.on("close", (code) => {
         if (settled) return;
         settled = true;
-        clearTimeout(timer);
+        cleanup();
         if (code === 0) {
           const trimmed = stdout.trim();
           resolve(trimmed ? truncateHeadTail(trimmed, 4000) : "(Command completed with exit code 0 and no output)");
@@ -966,7 +1022,7 @@ class ToolRunner {
 
     let gitBranch = "main";
     try {
-      gitBranch = execSync("git rev-parse --abbrev-ref HEAD", { cwd: rootDir, encoding: "utf8" }).trim();
+      gitBranch = execSync("git rev-parse --abbrev-ref HEAD", { cwd: rootDir, encoding: "utf8", timeout: 5000 }).trim();
     } catch (_) {}
 
     let router = options.router || null;
@@ -1060,6 +1116,7 @@ class ToolRunner {
       `  ${C.green}doctor${C.reset}          Run full real forensic diagnostic health checkup (disk, RAM, DNS, Chrome, ADB, PnP, providers).`,
       `  ${C.green}/quota${C.reset}          Live provider health, circuit breakers, latency & rate-limit shield (/providers).`,
       `  ${C.green}/voice [text]${C.reset}   Voice Command Mode (Groq Whisper / Windows Speech STT -> Agent -> SAPI TTS; also --voice).`,
+      `  ${C.green}/image <path>${C.reset}   Attach & analyze any local image (/image clip for Windows screenshot paste; /img alias).`,
       `  ${C.green}/remote [cmd]${C.reset}   Verified Founder Remote Bridge status & authenticated command execution.`,
       `  ${C.green}/grep <query>${C.reset}   Fast content search across repository files.`,
       `  ${C.green}/undo${C.reset}           Undo last file checkpoint.`,
@@ -1395,50 +1452,90 @@ class ToolRunner {
     }
   }
 
-  static async readImage(filePath, question = "Analyze this image in detail, including all visible text, UI elements, and any errors.") {
+  static async readImage(filePath, question = "Analyze this image in detail, including all visible text, UI elements, and any errors.", options = {}) {
     if (!filePath) return "⚠️ Usage: read_image requires filePath.";
     let resolved;
     try {
-      resolved = security.resolveSafeRepositoryPath(filePath, ROOT_DIR);
+      resolved = security.resolveSafeRepositoryPath(filePath, options.rootDir || ROOT_DIR);
     } catch (err) {
+      if (imageAttachment.isImageExtension(filePath)) {
+        return `${err.message}\n💡 Tip: Repo ke bahar ki image analyze karne ke liye '/image "${filePath}"' ya '/image clip' (Win+Shift+S) use karein — GARUDA use safely .garuda/images/ me stage karke inspect kar lega.`;
+      }
       return err.message;
     }
     if (!fs.existsSync(resolved)) return `❌ Error: Image file not found: ${filePath}`;
+    const maxBytes = imageAttachment.MAX_IMAGE_BYTES || (20 * 1024 * 1024);
+    try {
+      const stat = fs.statSync(resolved);
+      if (stat.size > maxBytes) {
+        const sizeMB = (stat.size / (1024 * 1024)).toFixed(2);
+        const maxMB = (maxBytes / (1024 * 1024)).toFixed(0);
+        return `❌ Error: Image file too large (${sizeMB} MB). Maximum allowed size is ${maxMB} MB.`;
+      }
+    } catch (statErr) {
+      return `❌ Error: Could not stat image file: ${statErr.message}`;
+    }
     const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey) return "❌ Error: GEMINI_API_KEY is required for image vision.";
 
+    const visionTimeoutMs = Number.isFinite(options.timeoutMs) && options.timeoutMs > 0 ? options.timeoutMs : 15000;
+    const externalSignal = options.signal || null;
+    const logFn = typeof options.onLog === "function" ? options.onLog : null;
+
     try {
       const ext = path.extname(resolved).toLowerCase();
-      const mimeMap = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif" };
+      const mimeMap = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif", ".bmp": "image/bmp" };
       const mimeType = mimeMap[ext] || "image/png";
       const base64Data = fs.readFileSync(resolved).toString("base64");
 
       const visionModels = ["gemini-2.5-flash", "gemini-3.5-flash-lite", "gemini-flash-latest"];
-      let lastErr = "Vision failed";
+      const errors = [];
       for (const vm of visionModels) {
-        const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${vm}:generateContent?key=${apiKey}`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            contents: [{
-              role: "user",
-              parts: [
-                { text: question },
-                { inline_data: { mime_type: mimeType, data: base64Data } }
-              ]
-            }],
-            generationConfig: { temperature: 0.2, maxOutputTokens: 2048 }
-          }),
-          signal: AbortSignal.timeout(25000)
-        });
-        const data = await res.json().catch(() => ({}));
-        if (res.ok) {
-          const answer = data?.candidates?.[0]?.content?.parts?.map(p => p.text || "").join("").trim();
-          if (answer) return `👁️ [GARUDA Vision (${vm}): ${path.basename(resolved)}]\n${answer}`;
+        if (externalSignal && externalSignal.aborted) {
+          return `⚠️ Vision analysis cancelled (aborted by user).`;
         }
-        lastErr = `HTTP ${res.status}: ${data?.error?.message || res.statusText}`;
+        const timeoutSig = AbortSignal.timeout(visionTimeoutMs);
+        const signal = externalSignal && typeof AbortSignal.any === "function"
+          ? AbortSignal.any([timeoutSig, externalSignal])
+          : timeoutSig;
+        try {
+          const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${vm}:generateContent?key=${apiKey}`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              contents: [{
+                role: "user",
+                parts: [
+                  { text: question },
+                  { inline_data: { mime_type: mimeType, data: base64Data } }
+                ]
+              }],
+              generationConfig: { temperature: 0.2, maxOutputTokens: 2048 }
+            }),
+            signal
+          });
+          const data = await res.json().catch(() => ({}));
+          if (res.ok) {
+            const answer = data?.candidates?.[0]?.content?.parts?.map(p => p.text || "").join("").trim();
+            if (answer) return `👁️ [GARUDA Vision (${vm}): ${path.basename(resolved)}]\n${answer}`;
+            const emptyMsg = `${vm}: empty response`;
+            errors.push(emptyMsg);
+            if (logFn) logFn(`${C.dim}⚠️ [Vision] ${emptyMsg}${C.reset}`);
+          } else {
+            const httpMsg = `${vm}: HTTP ${res.status}: ${data?.error?.message || res.statusText}`;
+            errors.push(httpMsg);
+            if (logFn) logFn(`${C.dim}⚠️ [Vision] ${httpMsg}${C.reset}`);
+          }
+        } catch (modelErr) {
+          const errMsg = `${vm}: ${modelErr?.message || String(modelErr)}`;
+          errors.push(errMsg);
+          if (logFn) logFn(`${C.dim}⚠️ [Vision] ${errMsg}${C.reset}`);
+          if (externalSignal && externalSignal.aborted) {
+            return `⚠️ Vision analysis cancelled (aborted by user).`;
+          }
+        }
       }
-      return `❌ Vision error: ${lastErr}`;
+      return `❌ Vision error (all ${visionModels.length} models failed): ${errors.join(" | ")}`;
     } catch (err) {
       return `❌ Vision error: ${err.message}`;
     }
@@ -1619,6 +1716,29 @@ class ToolRunner {
       }
     } catch (err) {
       return `❌ Browser error: ${err.message}`;
+    }
+  }
+
+  static async closeAllBrowserSessions(timeoutMs = 3000) {
+    if (!ToolRunner._browserSessions || ToolRunner._browserSessions.size === 0) return;
+    const entries = Array.from(ToolRunner._browserSessions.entries());
+    ToolRunner._browserSessions.clear();
+    const closeTask = Promise.allSettled(
+      entries.map(([, browser]) => {
+        if (browser && typeof browser.close === "function") {
+          return Promise.resolve().then(() => browser.close()).catch(() => {});
+        }
+        return Promise.resolve();
+      })
+    );
+    let timer = null;
+    try {
+      await Promise.race([
+        closeTask,
+        new Promise((resolve) => { timer = setTimeout(resolve, timeoutMs); })
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
     }
   }
 
@@ -2144,6 +2264,12 @@ function dispatchCommand(input) {
     return { type: "remote", arg: arg || "status" };
   }
 
+  // 23. Human-Initiated Image Attachment & Vision Analysis: /image <path|clip> [question] | /img ...
+  if (lower === "/image" || lower.startsWith("/image ") || lower === "/img" || lower.startsWith("/img ")) {
+    const arg = trimmed.replace(/^\/(?:image|img)\s*/i, "").trim();
+    return { type: "image", arg: arg || "" };
+  }
+
   return null;
 }
 
@@ -2594,10 +2720,16 @@ async function callAgentLLM(conversation, options = {}) {
       prompt: transcript,
       messages: compacted,
       tools,
+      signal: options.signal || null,
+      onFailover: options.onFailover || null,
       context: {
         systemPrompt: SYSTEM_PROMPT + contextBlock,
         temperature: 0.2,
         maxOutputTokens: options.maxOutputTokens || 8192,
+        timeoutMs: options.timeoutMs,
+        maxTransientRetries: options.maxTransientRetries,
+        signal: options.signal || null,
+        onFailover: options.onFailover || null,
         verbose
       }
     };
@@ -2672,7 +2804,7 @@ async function executeSingleTool(toolName, toolParams, options = {}) {
     case "web_fetch":
       return ToolRunner.webFetch(toolParams.url || toolParams.raw);
     case "read_image":
-      return ToolRunner.readImage(toolParams.filePath || toolParams.file || toolParams.path, toolParams.question);
+      return ToolRunner.readImage(toolParams.filePath || toolParams.file || toolParams.path, toolParams.question, options);
     case "browser_action":
       return ToolRunner.browserAction(toolParams.action, toolParams, options);
     case "device_manager":
@@ -2789,6 +2921,11 @@ async function runAgentTurn(userMessage, conversationHistory, onLog = console.lo
   };
 
   while (step < maxSteps) {
+    if (options.signal && options.signal.aborted) {
+      const cancelMsg = `⚠️ Active turn cancelled by user (Ctrl+C).`;
+      pushTurnHistory({ role: "assistant", content: cancelMsg });
+      return cancelMsg;
+    }
     step++;
     // Token-aware ContextManager compaction on long conversations
     const totalHistoryChars = conversationHistory.reduce((acc, m) => acc + (typeof m.content === "string" ? m.content.length : JSON.stringify(m.content || "").length), 0);
@@ -2801,11 +2938,53 @@ async function runAgentTurn(userMessage, conversationHistory, onLog = console.lo
       conversationHistory.splice(0, conversationHistory.length, ...compacted);
     }
 
-    const llmResult = await callAgentLLM(conversationHistory, {
-      ...options,
-      onLog: log,
-      preferredProvider: options.preferredProvider || preferredProvider
-    });
+    const showHeartbeat = Boolean(options.showHeartbeat && process.stdout.isTTY);
+    let heartbeatTimer = null;
+    const heartbeatFrames = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+    let heartbeatIdx = 0;
+    const llmStartedAt = Date.now();
+    const clearHeartbeat = () => {
+      if (heartbeatTimer) {
+        clearInterval(heartbeatTimer);
+        heartbeatTimer = null;
+        if (showHeartbeat) {
+          try { process.stdout.write("\r\x1b[2K"); } catch (_) {}
+        }
+      }
+    };
+    if (showHeartbeat) {
+      heartbeatTimer = setInterval(() => {
+        const elapsedSec = Math.floor((Date.now() - llmStartedAt) / 1000);
+        const frame = heartbeatFrames[heartbeatIdx++ % heartbeatFrames.length];
+        try {
+          process.stdout.write(`\r\x1b[2K${C.dim}${frame} [GARUDA soch raha hai... ${elapsedSec}s]${C.reset}`);
+        } catch (_) {}
+      }, 250);
+      if (typeof heartbeatTimer.unref === "function") heartbeatTimer.unref();
+    }
+
+    let llmResult;
+    try {
+      llmResult = await callAgentLLM(conversationHistory, {
+        ...options,
+        onLog: log,
+        onFailover: options.onFailover || ((info) => {
+          clearHeartbeat();
+          if (verbose) {
+            log(`${C.yellow}🔄 [Failover] ${info.provider}/${info.model}: ${String(info.error || "").slice(0, 80)}${C.reset}`);
+          }
+        }),
+        preferredProvider: options.preferredProvider || preferredProvider
+      });
+    } finally {
+      clearHeartbeat();
+    }
+
+    if (options.signal && options.signal.aborted) {
+      const cancelMsg = `⚠️ Active turn cancelled by user (Ctrl+C).`;
+      pushTurnHistory({ role: "assistant", content: cancelMsg });
+      return cancelMsg;
+    }
 
     // If cloud LLMs are unavailable, invoke Local Sovereign Engine
     if (!llmResult) {
@@ -2977,6 +3156,11 @@ async function runAgentTurn(userMessage, conversationHistory, onLog = console.lo
     const observations = [];
     const toolRoleMessages = [];
     for (const act of actions) {
+      if (options.signal && options.signal.aborted) {
+        const cancelMsg = `⚠️ Active turn cancelled by user (Ctrl+C).`;
+        pushTurnHistory({ role: "assistant", content: cancelMsg });
+        return cancelMsg;
+      }
       const toolName = act.name;
       const toolParams = act.isMalformed ? parseToolParams(act.raw) : (act.params || {});
       const sig = `${toolName}:${JSON.stringify(toolParams)}`;
@@ -3022,6 +3206,12 @@ async function runAgentTurn(userMessage, conversationHistory, onLog = console.lo
       } catch (toolErr) {
         toolOk = false;
         toolResult = `Error executing tool '${toolName}': ${toolErr?.message || String(toolErr)}`;
+      }
+
+      if (options.signal && options.signal.aborted) {
+        const cancelMsg = `⚠️ Active turn cancelled by user (Ctrl+C).`;
+        pushTurnHistory({ role: "assistant", content: cancelMsg });
+        return cancelMsg;
       }
 
       if ((toolName === "write_file" || toolName === "edit_file") && typeof toolResult === "string" && (toolResult.includes("✅") || toolResult.includes("SYNTAX ERROR DETECTED"))) {
@@ -3214,6 +3404,7 @@ async function startRepl(cliOptions = {}) {
   });
 
   let closing = false;
+  let activeTurnController = null;
   const isInteractiveTty = Boolean(process.stdin.isTTY);
   const defaultPrompt = `${C.gold}🦅 GARUDA ${C.green}> ${C.reset}`;
   const safePrompt = () => {
@@ -3266,7 +3457,11 @@ async function startRepl(cliOptions = {}) {
       const dispatched = dispatchCommand(input);
       if (dispatched) {
         if (dispatched.type === "exit") {
+          if (activeTurnController && !activeTurnController.signal.aborted) {
+            activeTurnController.abort();
+          }
           cleanupTerminal();
+          try { await ToolRunner.closeAllBrowserSessions(3000); } catch (_) {}
           activeSession.status = "closed";
           activeSession.messages = conversationHistory.slice(-40);
           sessionMgr.saveSession(activeSession);
@@ -3403,16 +3598,51 @@ async function startRepl(cliOptions = {}) {
           rl.prompt();
           return;
         }
+        if (dispatched.type === "image") {
+          rl.pause();
+          try {
+            const imgRes = await executeImageCommand(dispatched.arg, conversationHistory, { rootDir: ROOT_DIR });
+            console.log(`\n${imgRes.output}\n`);
+            if (imgRes.success && imgRes.stagedRelativePath) {
+              activeSession.messages = conversationHistory.slice(-40);
+              sessionMgr.saveSession(activeSession);
+            }
+          } finally {
+            if (!closing) {
+              rl.resume();
+              rl.prompt();
+            }
+          }
+          return;
+        }
+      }
+
+      // Auto-stage any dragged/pasted external image paths inside the user prompt
+      let effectiveInput = input;
+      const autoStaged = imageAttachment.autoStageImagesInMessage(input, { rootDir: ROOT_DIR });
+      if (autoStaged.attachments.length > 0) {
+        effectiveInput = autoStaged.text;
+        const names = autoStaged.attachments.map((a) => a.relativePath).join(", ");
+        console.log(`${C.cyan}📎 [Image staged safely: ${names} — Sovereign Shield preserved]${C.reset}`);
+      }
+      if (autoStaged.warnings.length > 0) {
+        for (const w of autoStaged.warnings) {
+          console.log(`${C.yellow}⚠️ ${w}${C.reset}`);
+        }
       }
 
       rl.pause();
-      console.log(`${C.dim}⏳ [GARUDA soch raha hai...]${C.reset}`);
+      if (!process.stdout.isTTY) {
+        console.log(`${C.dim}⏳ [GARUDA soch raha hai...]${C.reset}`);
+      }
 
+      const turnController = new AbortController();
+      activeTurnController = turnController;
       const prevHistoryLen = conversationHistory.length;
       runAgentTurn.lastTurnTelemetry = null;
       try {
         const answer = await runAgentTurn(
-          input,
+          effectiveInput,
           conversationHistory,
           (log) => console.log(log),
           {
@@ -3420,8 +3650,11 @@ async function startRepl(cliOptions = {}) {
             verbose: sessionVerbose,
             maxSteps: sessionMaxSteps,
             rl,
+            signal: turnController.signal,
+            showHeartbeat: Boolean(process.stdout.isTTY),
+            maxTransientRetries: 0,
             onCommandOutput: sessionVerbose ? (chunk) => process.stdout.write(chunk) : undefined,
-            approveCommand: (cmd, reason) => security.promptApproval(cmd, reason, { cwd: ROOT_DIR, rl })
+            approveCommand: (cmd, reason) => security.promptApproval(cmd, reason, { cwd: ROOT_DIR, rl, signal: turnController.signal })
           }
         );
         console.log(`\n${C.bright}${C.cyan}🦅 GARUDA:${C.reset}\n${answer}\n`);
@@ -3458,6 +3691,9 @@ async function startRepl(cliOptions = {}) {
         sessionMgr.saveSession(activeSession);
         console.log(`\n${C.bright}${C.cyan}🦅 GARUDA:${C.reset}\n${fallback}\n`);
       } finally {
+        if (activeTurnController === turnController) {
+          activeTurnController = null;
+        }
         if (!closing) {
           rl.resume();
           rl.prompt();
@@ -3484,6 +3720,11 @@ async function startRepl(cliOptions = {}) {
   });
 
   rl.on("SIGINT", () => {
+    if (activeTurnController && !activeTurnController.signal.aborted) {
+      activeTurnController.abort();
+      console.log(`\n${C.yellow}⚠️ Active turn cancelled (Ctrl+C).${C.reset}`);
+      return;
+    }
     if (inputHandler.isPasteHold || inputHandler.buffer.length > 0) {
       inputHandler.clearStaleBuffer();
       rl.setPrompt(defaultPrompt);
@@ -3500,9 +3741,26 @@ async function startRepl(cliOptions = {}) {
   rl.on("close", async () => {
     if (closing) return;
     closing = true;
+    const wasAborted = Boolean(activeTurnController && activeTurnController.signal.aborted);
+    if (activeTurnController && !activeTurnController.signal.aborted) {
+      activeTurnController.abort();
+    }
     cleanupTerminal();
+    if (!wasAborted) {
+      try {
+        let flushTimer = null;
+        await Promise.race([
+          inputHandler.flushAndWait("stream_close"),
+          new Promise((resolve) => { flushTimer = setTimeout(resolve, 1500); })
+        ]).finally(() => {
+          if (flushTimer) clearTimeout(flushTimer);
+        });
+      } catch (_) {}
+    } else {
+      inputHandler.clearStaleBuffer();
+    }
     try {
-      await inputHandler.flushAndWait("stream_close");
+      await ToolRunner.closeAllBrowserSessions(3000);
     } catch (_) {}
     try {
       activeSession.messages = conversationHistory.slice(-40);
@@ -3630,6 +3888,12 @@ async function main() {
           process.exitCode = remoteRes.success ? 0 : 1;
           return;
         }
+        if (dispatched.type === "image") {
+          const imgRes = await executeImageCommand(dispatched.arg, [], { rootDir: ROOT_DIR });
+          console.log("\n" + imgRes.output + "\n");
+          process.exitCode = imgRes.success ? 0 : 1;
+          return;
+        }
       } catch (err) {
         const errMsg = err?.message || String(err);
         console.error(`\n${C.red}❌ [GARUDA Command Error] ${errMsg}${C.reset}\n`);
@@ -3638,7 +3902,16 @@ async function main() {
       }
     }
 
-    // 2. Agentic Task Execution (with session persistence)
+    // 2. Agentic Task Execution (with session persistence & auto image staging)
+    const oneShotStaged = imageAttachment.autoStageImagesInMessage(singleTask, { rootDir: ROOT_DIR });
+    const effectiveTask = oneShotStaged.attachments.length > 0 ? oneShotStaged.text : singleTask;
+    if (oneShotStaged.attachments.length > 0) {
+      const names = oneShotStaged.attachments.map((a) => a.relativePath).join(", ");
+      console.log(`${C.cyan}📎 [Image staged safely: ${names} — Sovereign Shield preserved]${C.reset}`);
+    }
+    for (const w of oneShotStaged.warnings) {
+      console.log(`${C.yellow}⚠️ ${w}${C.reset}`);
+    }
     console.log(`\n${C.gold}🦅 [GARUDA Execution] Running task: "${singleTask}"${C.reset}\n`);
     let activeSession = null;
     const history = [];
@@ -3661,7 +3934,7 @@ async function main() {
       history.push({ role: "user", content: `[ANTIGRAVITY HANDOFF CONTEXT]\n${handoff.summaryText}` });
     }
     try {
-      const result = await runAgentTurn(singleTask, history, (log) => console.log(log), {
+      const result = await runAgentTurn(effectiveTask, history, (log) => console.log(log), {
         preferredProvider: cliOptions.preferredProvider || undefined,
         verbose: cliOptions.verbose || undefined,
         maxSteps: cliOptions.maxSteps || undefined,
@@ -3692,6 +3965,8 @@ async function main() {
       sessionMgr.saveSession(activeSession);
       process.exitCode = 1;
       return;
+    } finally {
+      await ToolRunner.closeAllBrowserSessions(3000).catch(() => {});
     }
   } else if (cliOptions.voice) {
     const voiceRes = await executeVoiceCommand(null, [], {
@@ -3763,6 +4038,48 @@ async function executeRemoteCommand(arg, conversationHistory = [], agentOptions 
   };
 }
 
+async function executeImageCommand(arg = "", conversationHistory = [], options = {}) {
+  const rootDir = options.rootDir || ROOT_DIR;
+  const parsed = imageAttachment.parseImageCommandArg(arg);
+  if (parsed.mode === "help") {
+    return { success: true, output: `${C.cyan}${imageAttachment.getImageUsageGuide()}${C.reset}` };
+  }
+
+  const stageRes = parsed.mode === "clipboard"
+    ? (options.captureClipboardFn ? options.captureClipboardFn({ rootDir }) : imageAttachment.captureClipboardImage({ rootDir }))
+    : (options.stageFileFn ? options.stageFileFn(parsed.filePath, { rootDir }) : imageAttachment.stageImageFile(parsed.filePath, { rootDir }));
+
+  if (!stageRes || !stageRes.ok) {
+    return { success: false, output: `${C.yellow}⚠️ Image attach failed: ${stageRes?.error || "Unknown error"}${C.reset}` };
+  }
+
+  const sizeKb = (stageRes.sizeBytes / 1024).toFixed(1);
+  const header = stageRes.reused
+    ? `${C.cyan}📎 [Image ready: ${stageRes.relativePath} (${sizeKb} KB)]${C.reset}`
+    : `${C.cyan}📎 [Image staged safely: ${stageRes.relativePath} (${sizeKb} KB) — Sovereign Shield preserved]${C.reset}`;
+
+  const readImageFn = options.readImageFn || ((fp, q) => ToolRunner.readImage(fp, q));
+  const analysis = await readImageFn(stageRes.relativePath, parsed.question);
+  const ok = typeof analysis === "string" && analysis.trim().length > 0 && !analysis.startsWith("❌") && !analysis.startsWith("🛡️") && !analysis.startsWith("⚠️");
+
+  if (ok && Array.isArray(conversationHistory)) {
+    conversationHistory.push({
+      role: "user",
+      content: `[IMAGE ATTACHED: ${stageRes.relativePath}]\n${parsed.question}`
+    });
+    conversationHistory.push({
+      role: "assistant",
+      content: analysis
+    });
+  }
+
+  return {
+    success: ok,
+    stagedRelativePath: stageRes.relativePath,
+    output: `${header}\n${analysis}`
+  };
+}
+
 if (require.main === module) {
   main().catch(err => {
     console.error("Fatal error:", err);
@@ -3801,5 +4118,7 @@ module.exports = {
   VoiceBridge,
   RemoteBridge,
   executeVoiceCommand,
-  executeRemoteCommand
+  executeRemoteCommand,
+  executeImageCommand,
+  imageAttachment
 };

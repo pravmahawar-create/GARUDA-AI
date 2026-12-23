@@ -17,11 +17,14 @@ const crypto = require("crypto");
 class MultilineInputHandler {
   constructor(options = {}) {
     this.debounceMs = options.debounceMs || 60;
+    this.bracketedPasteTimeoutMs = options.bracketedPasteTimeoutMs ?? 10000;
     this.onComplete = options.onComplete || (() => {});
     this.onPasteHold = options.onPasteHold || (() => {});
+    this.onPasteTimeout = options.onPasteTimeout || (() => {});
     this.holdOnPaste = Boolean(options.holdOnPaste);
     this.buffer = [];
     this.timer = null;
+    this._pasteTimeoutTimer = null;
     this.isBracketedPaste = false;
     this.isPasteHold = false;
     this._pasteHoldBurstCount = 0;
@@ -49,6 +52,31 @@ class MultilineInputHandler {
   }
 
   /**
+   * Starts or resets the bounded safety timeout for an unclosed bracketed paste.
+   */
+  _armPasteTimeout() {
+    if (this._pasteTimeoutTimer) {
+      clearTimeout(this._pasteTimeoutTimer);
+      this._pasteTimeoutTimer = null;
+    }
+    if (!Number.isFinite(this.bracketedPasteTimeoutMs) || this.bracketedPasteTimeoutMs <= 0) {
+      return;
+    }
+    this._pasteTimeoutTimer = setTimeout(() => {
+      this._pasteTimeoutTimer = null;
+      if (!this.isBracketedPaste) return;
+      const lineCount = this.buffer.length;
+      if (typeof this.onPasteTimeout === "function") {
+        try { this.onPasteTimeout({ lineCount, timeoutMs: this.bracketedPasteTimeoutMs }); } catch (_) {}
+      }
+      this.endBracketedPaste();
+    }, this.bracketedPasteTimeoutMs);
+    if (this._pasteTimeoutTimer && typeof this._pasteTimeoutTimer.unref === "function") {
+      this._pasteTimeoutTimer.unref();
+    }
+  }
+
+  /**
    * Marks the start of a terminal bracketed paste sequence (\x1b[200~ / paste-start)
    */
   startBracketedPaste() {
@@ -59,6 +87,7 @@ class MultilineInputHandler {
     this.isBracketedPaste = true;
     this._pasteHoldBurstCount = 0;
     this._awaitingPendingPasteLine = false;
+    this._armPasteTimeout();
   }
 
   /**
@@ -66,6 +95,10 @@ class MultilineInputHandler {
    * In TTY holdOnPaste mode, holds buffered paste so user can type follow-up instructions.
    */
   endBracketedPaste(opts = {}) {
+    if (this._pasteTimeoutTimer) {
+      clearTimeout(this._pasteTimeoutTimer);
+      this._pasteTimeoutTimer = null;
+    }
     this.isBracketedPaste = false;
     if (this.buffer.length === 0) {
       return;
@@ -120,6 +153,7 @@ class MultilineInputHandler {
 
     if (this.isBracketedPaste) {
       this.buffer.push(line);
+      this._armPasteTimeout();
       return;
     }
 
@@ -361,6 +395,10 @@ class MultilineInputHandler {
       clearTimeout(this.timer);
       this.timer = null;
     }
+    if (this._pasteTimeoutTimer) {
+      clearTimeout(this._pasteTimeoutTimer);
+      this._pasteTimeoutTimer = null;
+    }
     this.buffer = [];
     this.isBracketedPaste = false;
     this.isPasteHold = false;
@@ -376,6 +414,10 @@ class MultilineInputHandler {
    * Flushes any buffered input (e.g. on piped stdin EOF/close) and awaits any active turn.
    */
   async flushAndWait(reason = "stream_close") {
+    if (this._pasteTimeoutTimer) {
+      clearTimeout(this._pasteTimeoutTimer);
+      this._pasteTimeoutTimer = null;
+    }
     if (this._activePromise) {
       try { await this._activePromise; } catch (_) {}
     }

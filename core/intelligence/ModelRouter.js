@@ -272,14 +272,57 @@ class ModelRouter {
     return 2048;
   }
 
+  static isTimeoutOrAbortError(err) {
+    const msg = String(err?.message || err || "");
+    const name = String(err?.name || "");
+    const code = String(err?.code || "");
+    if (code === "ETIMEDOUT" || code === "ABORT_ERR") return true;
+    return /AbortError|TimeoutError|timed out|timeout|UND_ERR_CONNECT_TIMEOUT/i.test(`${name} ${msg}`);
+  }
+
+  static isUserAbortError(err, externalSignal = null) {
+    if (externalSignal && externalSignal.aborted) return true;
+    const name = String(err?.name || "");
+    const code = String(err?.code || "");
+    return name === "AbortError" && code !== "TIMEOUT" && Boolean(err?.isUserAbort);
+  }
+
+  static createRequestSignal(timeoutMs, externalSignal = null) {
+    const timeoutSignal = AbortSignal.timeout(timeoutMs);
+    if (!externalSignal) {
+      return { signal: timeoutSignal, cleanup: () => {} };
+    }
+    if (typeof AbortSignal.any === "function") {
+      return { signal: AbortSignal.any([timeoutSignal, externalSignal]), cleanup: () => {} };
+    }
+    const controller = new AbortController();
+    const onTimeout = () => controller.abort(timeoutSignal.reason || Object.assign(new Error("Request timed out"), { name: "TimeoutError" }));
+    const onExternal = () => controller.abort(externalSignal.reason || Object.assign(new Error("Aborted by caller"), { name: "AbortError", isUserAbort: true }));
+    if (externalSignal.aborted) {
+      onExternal();
+      return { signal: controller.signal, cleanup: () => {} };
+    }
+    timeoutSignal.addEventListener("abort", onTimeout, { once: true });
+    externalSignal.addEventListener("abort", onExternal, { once: true });
+    return {
+      signal: controller.signal,
+      cleanup: () => {
+        timeoutSignal.removeEventListener("abort", onTimeout);
+        externalSignal.removeEventListener("abort", onExternal);
+      }
+    };
+  }
+
   static isTransientError(err) {
     const msg = String(err?.message || err || "");
     const name = String(err?.name || "");
     if (/_HTTP_(400|401|402|403|404|410|429)/i.test(msg)) return false;
+    // Never retry AbortError / TimeoutError — fail over immediately to avoid hang amplification
+    if (ModelRouter.isTimeoutOrAbortError(err)) return false;
     return (
       /_HTTP_(502|503|504)/i.test(msg) ||
       /\b(502|503|504)\b/.test(msg) ||
-      /ETIMEDOUT|ECONNRESET|ECONNREFUSED|EAI_AGAIN|UND_ERR_CONNECT_TIMEOUT|AbortError|TimeoutError|timed out|timeout|fetch failed|network/i.test(`${name} ${msg}`)
+      /ECONNRESET|ECONNREFUSED|EAI_AGAIN|fetch failed|network/i.test(`${name} ${msg}`)
     );
   }
 
@@ -704,12 +747,18 @@ class ModelRouter {
         if (geminiTools) {
           body.tools = geminiTools;
         }
-        const res = await fetch(url, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(body),
-          signal: AbortSignal.timeout(this.getEffectiveTimeoutMs(taskType, context))
-        });
+        const reqSig = ModelRouter.createRequestSignal(this.getEffectiveTimeoutMs(taskType, context), context.signal);
+        let res;
+        try {
+          res = await fetch(url, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+            signal: reqSig.signal
+          });
+        } finally {
+          reqSig.cleanup();
+        }
         const rateLimits = ModelRouter._extractRateLimitHeaders(res);
         const rawBody = await res.text();
         let data = null;
@@ -782,15 +831,21 @@ class ModelRouter {
           payload.response_format = { type: "json_object" };
         }
 
-        const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${process.env.GROQ_API_KEY}`
-          },
-          body: JSON.stringify(payload),
-          signal: AbortSignal.timeout(this.getEffectiveTimeoutMs(taskType, context))
-        });
+        const reqSig = ModelRouter.createRequestSignal(this.getEffectiveTimeoutMs(taskType, context), context.signal);
+        let res;
+        try {
+          res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${process.env.GROQ_API_KEY}`
+            },
+            body: JSON.stringify(payload),
+            signal: reqSig.signal
+          });
+        } finally {
+          reqSig.cleanup();
+        }
         const rateLimits = ModelRouter._extractRateLimitHeaders(res);
         const rawBody = await res.text();
         let data = null;
@@ -854,16 +909,22 @@ class ModelRouter {
             };
           });
         }
-        const res = await fetch("https://api.anthropic.com/v1/messages", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "x-api-key": process.env.ANTHROPIC_API_KEY,
-            "anthropic-version": "2023-06-01"
-          },
-          body: JSON.stringify(payload),
-          signal: AbortSignal.timeout(this.getEffectiveTimeoutMs(taskType, context))
-        });
+        const reqSig = ModelRouter.createRequestSignal(this.getEffectiveTimeoutMs(taskType, context), context.signal);
+        let res;
+        try {
+          res = await fetch("https://api.anthropic.com/v1/messages", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "x-api-key": process.env.ANTHROPIC_API_KEY,
+              "anthropic-version": "2023-06-01"
+            },
+            body: JSON.stringify(payload),
+            signal: reqSig.signal
+          });
+        } finally {
+          reqSig.cleanup();
+        }
         const rateLimits = ModelRouter._extractRateLimitHeaders(res);
         const rawBody = await res.text();
         let data = null;
@@ -978,19 +1039,25 @@ class ModelRouter {
       execute: async ({ prompt, messages: inputMessages = null, context = {}, taskType = "FAST_HEURISTICS", preferredProvider = null }) => {
         const model = this.resolveModel("cloudflare", taskType, context, preferredProvider);
         const messages = ModelRouter._buildOpenAIMessages(prompt, inputMessages, context.systemPrompt);
-        const res = await fetch(`https://api.cloudflare.com/client/v4/accounts/${process.env.CLOUDFLARE_ACCOUNT_ID}/ai/run/${model}`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${process.env.CLOUDFLARE_API_TOKEN}`
-          },
-          body: JSON.stringify({
-            messages,
-            temperature: context.temperature ?? 0.2,
-            max_tokens: this.getDefaultMaxOutputTokens(taskType, context)
-          }),
-          signal: AbortSignal.timeout(this.getEffectiveTimeoutMs(taskType, context))
-        });
+        const reqSig = ModelRouter.createRequestSignal(this.getEffectiveTimeoutMs(taskType, context), context.signal);
+        let res;
+        try {
+          res = await fetch(`https://api.cloudflare.com/client/v4/accounts/${process.env.CLOUDFLARE_ACCOUNT_ID}/ai/run/${model}`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${process.env.CLOUDFLARE_API_TOKEN}`
+            },
+            body: JSON.stringify({
+              messages,
+              temperature: context.temperature ?? 0.2,
+              max_tokens: this.getDefaultMaxOutputTokens(taskType, context)
+            }),
+            signal: reqSig.signal
+          });
+        } finally {
+          reqSig.cleanup();
+        }
         const rateLimits = ModelRouter._extractRateLimitHeaders(res);
         const rawBody = await res.text();
         let data = null;
@@ -1027,17 +1094,23 @@ class ModelRouter {
         const baseUrl = String(process.env.GARUDA_OLLAMA_URL || process.env.OLLAMA_HOST || "http://127.0.0.1:11434").replace(/\/+$/, "");
         const model = this.resolveModel("ollama", taskType, context, preferredProvider);
         const messages = ModelRouter._buildOpenAIMessages(prompt, inputMessages, context.systemPrompt);
-        const res = await fetch(`${baseUrl}/api/chat`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            model,
-            messages,
-            stream: false,
-            options: { temperature: context.temperature ?? 0.2 }
-          }),
-          signal: AbortSignal.timeout(Math.min(this.getEffectiveTimeoutMs(taskType, context), 60000))
-        });
+        const reqSig = ModelRouter.createRequestSignal(Math.min(this.getEffectiveTimeoutMs(taskType, context), 60000), context.signal);
+        let res;
+        try {
+          res = await fetch(`${baseUrl}/api/chat`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              model,
+              messages,
+              stream: false,
+              options: { temperature: context.temperature ?? 0.2 }
+            }),
+            signal: reqSig.signal
+          });
+        } finally {
+          reqSig.cleanup();
+        }
         const rawBody = await res.text();
         let data = null;
         try { data = JSON.parse(rawBody); } catch (_) {}
@@ -1074,15 +1147,21 @@ class ModelRouter {
     } else if (context.jsonMode && /json/i.test(`${context.systemPrompt || ""} ${prompt || ""}`)) {
       payload.response_format = { type: "json_object" };
     }
-    const res = await fetch(endpoint, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${apiKey}`
-      },
-      body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(this.getEffectiveTimeoutMs(taskType, context))
-    });
+    const reqSig = ModelRouter.createRequestSignal(this.getEffectiveTimeoutMs(taskType, context), context.signal);
+    let res;
+    try {
+      res = await fetch(endpoint, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${apiKey}`
+        },
+        body: JSON.stringify(payload),
+        signal: reqSig.signal
+      });
+    } finally {
+      reqSig.cleanup();
+    }
     const rateLimits = ModelRouter._extractRateLimitHeaders(res);
     const rawBody = await res.text();
     let data = null;
@@ -1265,8 +1344,18 @@ class ModelRouter {
 
   async _executeWithTransientRetry(providerKey, candidateModel, fn, options = {}) {
     const verbose = Boolean(options.verbose);
+    const signal = options.signal || null;
+    const maxRetries = Number.isInteger(options.maxRetries) && options.maxRetries >= 0
+      ? options.maxRetries
+      : this.transientMaxRetries;
     let attempt = 0;
     while (true) {
+      if (signal && signal.aborted) {
+        const abortErr = signal.reason instanceof Error
+          ? signal.reason
+          : Object.assign(new Error("Aborted by caller"), { name: "AbortError", isUserAbort: true });
+        throw abortErr;
+      }
       const t0 = Date.now();
       this.attemptCount += 1;
       try {
@@ -1274,10 +1363,14 @@ class ModelRouter {
         return { result, latencyMs: Date.now() - t0 };
       } catch (err) {
         const latencyMs = Date.now() - t0;
+        if (signal && signal.aborted) {
+          err._lastAttemptLatencyMs = latencyMs;
+          throw err;
+        }
         const isOllamaUnreachable = providerKey === "ollama" && /ECONNREFUSED|ENOTFOUND|fetch failed/i.test(String(err?.message || ""));
         const canRetry =
           !isOllamaUnreachable &&
-          attempt < this.transientMaxRetries &&
+          attempt < maxRetries &&
           ModelRouter.isTransientError(err) &&
           this.attemptCount < this.maxAttemptsPerSession;
         if (!canRetry) {
@@ -1287,10 +1380,26 @@ class ModelRouter {
         const delayMs = Math.min(2000, this.transientBaseDelayMs * Math.pow(2, attempt));
         attempt += 1;
         if (verbose) {
-          console.warn(`[ModelRouter] Transient error on '${providerKey}' (${candidateModel}), retry ${attempt}/${this.transientMaxRetries} in ${delayMs}ms:`, err.message);
+          console.warn(`[ModelRouter] Transient error on '${providerKey}' (${candidateModel}), retry ${attempt}/${maxRetries} in ${delayMs}ms:`, err.message);
         }
         if (delayMs > 0) {
-          await new Promise((resolve) => setTimeout(resolve, delayMs));
+          await new Promise((resolve, reject) => {
+            const timer = setTimeout(() => {
+              if (signal) signal.removeEventListener("abort", onAbort);
+              resolve();
+            }, delayMs);
+            const onAbort = () => {
+              clearTimeout(timer);
+              const abortErr = signal.reason instanceof Error
+                ? signal.reason
+                : Object.assign(new Error("Aborted by caller"), { name: "AbortError", isUserAbort: true });
+              reject(abortErr);
+            };
+            if (signal) {
+              if (signal.aborted) return onAbort();
+              signal.addEventListener("abort", onAbort, { once: true });
+            }
+          });
         }
       }
     }
@@ -1346,7 +1455,15 @@ class ModelRouter {
     return "continue_model";
   }
 
-  async routeAndExecute({ taskType = "FAST_HEURISTICS", prompt, messages = null, tools = null, context = {}, preferredProvider = null }) {
+  async routeAndExecute({ taskType = "FAST_HEURISTICS", prompt, messages = null, tools = null, context = {}, preferredProvider = null, signal = null, onFailover = null }) {
+    const activeSignal = signal || context.signal || null;
+    const failoverCb = typeof onFailover === "function" ? onFailover : (typeof context.onFailover === "function" ? context.onFailover : null);
+    const maxRetries = Number.isInteger(context.maxTransientRetries) ? context.maxTransientRetries : undefined;
+    if (activeSignal && activeSignal.aborted) {
+      throw (activeSignal.reason instanceof Error
+        ? activeSignal.reason
+        : Object.assign(new Error("Aborted by caller"), { name: "AbortError", isUserAbort: true }));
+    }
     const resolvedMessages = Array.isArray(messages) ? messages : (Array.isArray(context.messages) ? context.messages : null);
     const resolvedTools = Array.isArray(tools) ? tools : (Array.isArray(context.tools) ? context.tools : null);
     const hasMessages = Array.isArray(resolvedMessages) && resolvedMessages.length > 0;
@@ -1372,6 +1489,11 @@ class ModelRouter {
     let lastError = null;
 
     for (const providerKey of priorityList) {
+      if (activeSignal && activeSignal.aborted) {
+        throw (activeSignal.reason instanceof Error
+          ? activeSignal.reason
+          : Object.assign(new Error("Aborted by caller"), { name: "AbortError", isUserAbort: true }));
+      }
       if (providerKey === "local_inference") continue;
       const adapter = this.adapters.get(providerKey);
       if (this._isCircuitOpen(providerKey)) continue;
@@ -1387,6 +1509,13 @@ class ModelRouter {
         }
         const candidateModels = this.getCandidateModels(providerKey, taskType, context, preferredProvider);
         for (const candidateModel of candidateModels) {
+          if (activeSignal && activeSignal.aborted) {
+            throw (activeSignal.reason instanceof Error
+              ? activeSignal.reason
+              : Object.assign(new Error("Aborted by caller"), { name: "AbortError", isUserAbort: true }));
+          }
+          // Re-check circuit breaker inside candidateModels loop so tripped circuits skip remaining models immediately
+          if (this._isCircuitOpen(providerKey)) break;
           if (this.attemptCount >= this.maxAttemptsPerSession) {
             throw new Error(`LOOP_GUARD_TRIGGERED: Attempt limit (${this.maxAttemptsPerSession}) reached to protect credits`);
           }
@@ -1397,6 +1526,7 @@ class ModelRouter {
           try {
             const scopedContext = {
               ...context,
+              signal: activeSignal,
               modelOverride: candidateModel,
               modelOverrideProvider: providerKey
             };
@@ -1409,7 +1539,7 @@ class ModelRouter {
                 taskType,
                 preferredProvider
               }),
-              { verbose }
+              { verbose, signal: activeSignal, maxRetries }
             );
             this.callCount += 1;
             this.liveCallCount += 1;
@@ -1445,8 +1575,21 @@ class ModelRouter {
               fallbackUsed
             };
           } catch (err) {
+            if (activeSignal && activeSignal.aborted) {
+              throw err;
+            }
             lastError = err;
             const action = this._handleModelFailure(providerKey, candidateModel, modelKey, err, { verbose });
+            if (failoverCb) {
+              try {
+                failoverCb({
+                  provider: providerKey,
+                  model: candidateModel,
+                  error: err?.message || String(err),
+                  action
+                });
+              } catch (_) {}
+            }
             if (action === "break_provider") break;
             if (verbose) {
               console.warn(`[ModelRouter] Provider '${providerKey}' (${candidateModel}) failed, attempting fallback... Reason:`, err.message);
@@ -1485,7 +1628,15 @@ class ModelRouter {
     throw new Error(`ALL_MODEL_PROVIDERS_FAILED: Last error: ${lastError ? lastError.message : "None available"}`);
   }
 
-  async routeAndStream({ taskType = "FAST_HEURISTICS", prompt, messages = null, tools = null, context = {}, preferredProvider = null, onChunk = null, onToolCall = null }) {
+  async routeAndStream({ taskType = "FAST_HEURISTICS", prompt, messages = null, tools = null, context = {}, preferredProvider = null, onChunk = null, onToolCall = null, signal = null, onFailover = null }) {
+    const activeSignal = signal || context.signal || null;
+    const failoverCb = typeof onFailover === "function" ? onFailover : (typeof context.onFailover === "function" ? context.onFailover : null);
+    const maxRetries = Number.isInteger(context.maxTransientRetries) ? context.maxTransientRetries : undefined;
+    if (activeSignal && activeSignal.aborted) {
+      throw (activeSignal.reason instanceof Error
+        ? activeSignal.reason
+        : Object.assign(new Error("Aborted by caller"), { name: "AbortError", isUserAbort: true }));
+    }
     const resolvedMessages = Array.isArray(messages) ? messages : (Array.isArray(context.messages) ? context.messages : null);
     const resolvedTools = Array.isArray(tools) ? tools : (Array.isArray(context.tools) ? context.tools : null);
     const hasMessages = Array.isArray(resolvedMessages) && resolvedMessages.length > 0;
@@ -1514,6 +1665,11 @@ class ModelRouter {
     const maxOutputTokens = this.getDefaultMaxOutputTokens(taskType, context);
 
     for (const providerKey of priorityList) {
+      if (activeSignal && activeSignal.aborted) {
+        throw (activeSignal.reason instanceof Error
+          ? activeSignal.reason
+          : Object.assign(new Error("Aborted by caller"), { name: "AbortError", isUserAbort: true }));
+      }
       if (providerKey === "local_inference") continue;
       const adapter = this.adapters.get(providerKey);
       if (this._isCircuitOpen(providerKey)) continue;
@@ -1529,6 +1685,13 @@ class ModelRouter {
         }
         const candidateModels = this.getCandidateModels(providerKey, taskType, context, preferredProvider);
         for (const candidateModel of candidateModels) {
+          if (activeSignal && activeSignal.aborted) {
+            throw (activeSignal.reason instanceof Error
+              ? activeSignal.reason
+              : Object.assign(new Error("Aborted by caller"), { name: "AbortError", isUserAbort: true }));
+          }
+          // Re-check circuit breaker inside candidateModels loop so tripped circuits skip remaining models immediately
+          if (this._isCircuitOpen(providerKey)) break;
           if (this.attemptCount >= this.maxAttemptsPerSession) {
             throw new Error(`LOOP_GUARD_TRIGGERED: Attempt limit (${this.maxAttemptsPerSession}) reached to protect credits`);
           }
@@ -1538,8 +1701,7 @@ class ModelRouter {
 
           try {
             const { result, latencyMs } = await this._executeWithTransientRetry(providerKey, candidateModel, async () => {
-              const controller = new AbortController();
-              const timer = setTimeout(() => controller.abort(), timeoutMs);
+              const reqSig = ModelRouter.createRequestSignal(timeoutMs, activeSignal);
               try {
                 return await streamProviderCall({
                   provider: providerKey,
@@ -1555,12 +1717,12 @@ class ModelRouter {
                   taskType,
                   onChunk,
                   onToolCall,
-                  signal: controller.signal
+                  signal: reqSig.signal
                 });
               } finally {
-                clearTimeout(timer);
+                reqSig.cleanup();
               }
-            }, { verbose });
+            }, { verbose, signal: activeSignal, maxRetries });
 
             if (!result || (!result.content && (!Array.isArray(result.toolCalls) || result.toolCalls.length === 0))) {
               throw new Error(`${providerKey.toUpperCase()}_EMPTY_RESPONSE`);
@@ -1599,8 +1761,21 @@ class ModelRouter {
               fallbackUsed
             };
           } catch (err) {
+            if (activeSignal && activeSignal.aborted) {
+              throw err;
+            }
             lastError = err;
             const action = this._handleModelFailure(providerKey, candidateModel, modelKey, err, { verbose });
+            if (failoverCb) {
+              try {
+                failoverCb({
+                  provider: providerKey,
+                  model: candidateModel,
+                  error: err?.message || String(err),
+                  action
+                });
+              } catch (_) {}
+            }
             if (action === "break_provider") break;
             if (verbose) {
               console.warn(`[ModelRouter] Stream provider '${providerKey}' (${candidateModel}) failed, attempting fallback... Reason:`, err.message);
