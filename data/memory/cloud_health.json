@@ -1,6 +1,6 @@
 {
-  "checkedAt": "2026-12-23T13:53:06.961Z",
-  "commit": "d0cdb8a",
+  "checkedAt": "2026-12-23T22:59:34.486Z",
+  "commit": "24e5836",
   "status": "DEFECTS_DETECTED",
   "totalChecks": 34,
   "passedChecks": 31,
@@ -9,21 +9,21 @@
     {
       "id": "test:src/cli/security.test.js",
       "ok": false,
-      "durationMs": 28,
+      "durationMs": 30,
       "exitCode": 1,
       "errorTail": "ocess and Invoke-Expression wrappers\n\n--- Approval Logic Tests ---\n  ✔ ok  promptApproval auto-approves when flag set\n  ✔ ok  promptApproval rejects in non-interactive mode\n\n=== Summary ===\n  passed: 25\n  failed: 1\n  total:  26\n\n\n  ✖ FAIL B1: blocks UNC host escapes: Missing expected exception.\n\nCommand failed: /opt/hostedtoolcache/node/20.20.2/x64/bin/node src/cli/security.test.js\n  ✖ FAIL B1: blocks UNC host escapes: Missing expected exception."
     },
     {
       "id": "test:src/cli/sessionManager.test.js",
       "ok": false,
-      "durationMs": 30,
+      "durationMs": 86,
       "exitCode": 1,
-      "errorTail": "tual - expected\n\n+ 'session_1798033987397_c710e2db'\n- 'session_1798033987398_fd4e8dbc'\n                       ^\n\nCommand failed: /opt/hostedtoolcache/node/20.20.2/x64/bin/node src/cli/sessionManager.test.js\n  ✖ FAIL getMostRecentSession skips empty sessions and respects excludeId: Must skip empty session and resume non-empty session\n+ actual - expected\n\n+ 'session_1798033987397_c710e2db'\n- 'session_1798033987398_fd4e8dbc'\n                       ^"
+      "errorTail": "e strictly equal:\n+ actual - expected\n\n+ 'session_1798066775007_3c63766f'\n- 'session_1798066775007_ff97aa5f'\n                         ^\n\nCommand failed: /opt/hostedtoolcache/node/20.20.2/x64/bin/node src/cli/sessionManager.test.js\n  ✖ FAIL lists sessions ordered by update timestamp descending: Expected values to be strictly equal:\n+ actual - expected\n\n+ 'session_1798066775007_3c63766f'\n- 'session_1798066775007_ff97aa5f'\n                         ^"
     },
     {
       "id": "test:src/cli/garudaAgent.test.js",
       "ok": false,
-      "durationMs": 1130,
+      "durationMs": 1520,
       "exitCode": 1,
       "errorTail": "s:391\n    triggerUncaughtException(err, true /* fromPromise */);\n    ^\n\nAssertionError [ERR_ASSERTION]: Expected live command output streaming via onCommandOutput\n    at /home/runner/work/GARUDA-AI/GARUDA-AI/src/cli/garudaAgent.test.js:699:12\n    at process.processTicksAndRejections (node:internal/process/task_queues:95:5) {\n  generatedMessage: false,\n  code: 'ERR_ASSERTION',\n  actual: false,\n  expected: true,\n  operator: '=='\n}\n\nNode.js v20.20.2"
     }
