@@ -20,15 +20,15 @@ const { fetchMotilalQuote, isMotilalStrictMode, hasMotilalConfig } = require('./
 const DATA_PROVIDER_REGISTRY = {
   NSE_EQUITIES: {
     assetClass: 'Indian Equities (NSE)',
-    primaryEndpoint: 'https://query1.finance.yahoo.com/v8/finance/chart/{SYMBOL}.NS',
-    secondaryEndpoint: 'https://www.nseindia.com/api/quote-equity?symbol={SYMBOL}',
-    liveStatus: 'REALTIME (Market Hours 09:15-15:30 IST) / EOD (Off Hours)',
+    primaryEndpoint: 'Motilal Oswal moAPI getQuote (configured NSE equity tokens via motilalMarketData.js)',
+    secondaryEndpoint: 'https://query1.finance.yahoo.com/v8/finance/chart/{SYMBOL}.NS (explicit fallback when MARKET_DATA_STRICT_BROKER!=true)',
+    liveStatus: 'REALTIME via Motilal moAPI (Market Hours 09:15-15:30 IST) / EOD (Off Hours)',
     isLiveDuringMarketHours: true,
-    rateLimit: '60 requests / minute',
-    authRequirement: 'None (Public REST API)',
-    dataFreshness: 'REALTIME_TICK (1-5s latency)',
-    fallbackProvider: 'Yahoo Finance Cached / EOD Historical Snapshot',
-    failureHandling: 'Graceful symbol skip, honest coverage reduction in scanner'
+    rateLimit: 'Broker API quota (Motilal moAPI) / 60 requests / minute (Yahoo fallback)',
+    authRequirement: 'Motilal Oswal moAPI credentials + TOTP (read-only quote routing; MOTILAL_LIVE_ENABLED=false keeps execution paper-only)',
+    dataFreshness: 'REALTIME_TICK (Motilal moAPI) / YAHOO_REALTIME or MARKET_CLOSED_EOD (fallback)',
+    fallbackProvider: 'Yahoo Finance (explicitly labeled; disabled when MARKET_DATA_STRICT_BROKER=true)',
+    failureHandling: 'Returns MOTILAL_UNAVAILABLE in strict mode; otherwise explicit Yahoo fallback or graceful symbol skip'
   },
   BSE_EQUITIES: {
     assetClass: 'Indian Equities (BSE & SENSEX)',
@@ -413,6 +413,9 @@ class RealMarketDataConnectors {
             callResistanceWall,
             putSupportWall,
             isLive: true,
+            isSynthetic: false,
+            isFallback: false,
+            allowTelegramAlert: true,
             dataFreshness: 'REALTIME_TICK',
             dataSource: 'NSE_INDIA_DIRECT_LIVE',
             provider: 'National Stock Exchange of India (Direct API)',
@@ -424,10 +427,31 @@ class RealMarketDataConnectors {
       // NSE blocks direct scrape or rate limits - fallback cleanly
     }
 
-    // ── Graceful Mathematical Fallback (Explicitly labeled as CALCULATED_FALLBACK) ──
-    // Fetch live spot price first
+    // ── Graceful Fallback (Explicitly labeled — NEVER fabricated or sent to Telegram) ──
     const nseQuote = await this.fetchNseQuote('^NSEI');
-    const spot = nseQuote.price || 24500;
+    const spot = Number.isFinite(Number(nseQuote.price)) && Number(nseQuote.price) > 0 ? Number(nseQuote.price) : null;
+    if (spot === null) {
+      return {
+        symbol,
+        underlyingSpot: null,
+        pcr: null,
+        sentiment: 'UNAVAILABLE',
+        totalCeOi: null,
+        totalPeOi: null,
+        callResistanceWall: null,
+        putSupportWall: null,
+        isLive: false,
+        isSynthetic: true,
+        isFallback: true,
+        allowTelegramAlert: false,
+        dataFreshness: 'UNAVAILABLE',
+        dataSource: 'CALCULATED_FALLBACK',
+        provider: 'NSE Option Chain Unavailable (No Live Spot)',
+        notice: 'Direct NSE India API rate-limited and live spot unavailable; zero synthetic spot fabricated.',
+        timestamp: new Date().toISOString()
+      };
+    }
+
     const { OptionChainRadar } = require('./optionChainRadar');
     const radar = new OptionChainRadar({ symbol });
     const evaluated = radar.evaluateOptionChain(spot, { vix: 14.5 });
@@ -437,15 +461,18 @@ class RealMarketDataConnectors {
       underlyingSpot: spot,
       pcr: evaluated.pcr,
       sentiment: evaluated.sentiment,
-      totalCeOi: 1450000,
-      totalPeOi: Math.round(1450000 * evaluated.pcr),
+      totalCeOi: null,
+      totalPeOi: null,
       callResistanceWall: evaluated.callResistanceWall,
       putSupportWall: evaluated.putSupportWall,
       isLive: false,
+      isSynthetic: true,
+      isFallback: true,
+      allowTelegramAlert: false,
       dataFreshness: 'MODEL_ESTIMATED',
       dataSource: 'CALCULATED_FALLBACK',
       provider: 'GARUDA Implied Volatility Model (NSE 403 Fallback)',
-      notice: 'Direct NSE India API rate-limited; analytical IV model active. Never presented as direct live tick.',
+      notice: 'Direct NSE India API rate-limited; analytical IV model active. Never sent as Telegram alert.',
       timestamp: new Date().toISOString()
     };
   }

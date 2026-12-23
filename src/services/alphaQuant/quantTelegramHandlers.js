@@ -8,6 +8,7 @@
 const { MarketDataFeed, BENCHMARK_SYMBOL } = require('./marketDataFeed');
 const { ConfluenceScorer } = require('./confluenceScorer');
 const { OptionChainRadar } = require('./optionChainRadar');
+const { RealMarketDataConnectors } = require('./realMarketDataConnectors');
 const { DerivativesMath } = require('./derivativesMath');
 const { AlphaPotentialAgent } = require('./alphaPotentialAgent');
 const { ForexFeed, FOREX_PAIRS } = require('./forexFeed');
@@ -22,6 +23,7 @@ const daemon24x7 = new Global24x7QuantDaemon({ minConfidenceThreshold: 80 });
 const dataFeed = new MarketDataFeed();
 const scorer = new ConfluenceScorer({ minConfidenceThreshold: 75 });
 const optionRadar = new OptionChainRadar();
+const realConnectors = new RealMarketDataConnectors();
 const potentialAgent = new AlphaPotentialAgent();
 const forexFeed = new ForexFeed();
 
@@ -87,23 +89,40 @@ async function handleNiftyQuant() {
 
     const vixData = await dataFeed.fetchIndiaVix();
     const macro15m = await dataFeed.fetchMacro15mTrend();
-    const optionChain = optionRadar.evaluateOptionChain(curr.close, { vix: vixData.vix, macroTrend: macro15m.macroTrend });
+    const rawOptionChain = await realConnectors.fetchNseOptionChain('NIFTY').catch(() => ({
+      isLive: false,
+      isSynthetic: true,
+      isFallback: true,
+      allowTelegramAlert: false,
+      dataSource: 'CALCULATED_FALLBACK',
+      dataFreshness: 'UNAVAILABLE'
+    }));
+    const hasLiveOptionChain = Boolean(
+      rawOptionChain &&
+      rawOptionChain.isLive === true &&
+      !rawOptionChain.isSynthetic &&
+      !rawOptionChain.isFallback
+    );
+    const optionChain = hasLiveOptionChain ? rawOptionChain : null;
     const signal = scorer.evaluateSetup(curr, history, curr, { is24x7: false, optionChain });
 
     // Strike & Black-Scholes Greeks
     const strikeInterval = curr.close > 35000 ? 100 : 50;
     const atmStrike = Math.round(curr.close / strikeInterval) * strikeInterval;
     const tYears = DerivativesMath.calculateDaysToWeeklyExpiry(curr.time);
-    const iv = (vixData.vix || 14.5) / 100.0;
+    const vixLabel = vixData && vixData.isLive === true && !vixData.isFallback
+      ? `${vixData.vix} [${vixData.regime}]`
+      : `${vixData?.vix ?? 'N/A'} [FALLBACK — NOT LIVE]`;
+    const iv = (vixData && vixData.vix ? vixData.vix : 14.5) / 100.0;
 
     const callPrice = DerivativesMath.blackScholesPrice(curr.close, atmStrike, tYears, iv, 0.065, 'CE');
     const putPrice = DerivativesMath.blackScholesPrice(curr.close, atmStrike, tYears, iv, 0.065, 'PE');
-    const rr = DerivativesMath.calculateDynamicRiskReward(curr.close, curr.atr, 0.52, vixData.vix);
+    const rr = DerivativesMath.calculateDynamicRiskReward(curr.close, curr.atr, 0.52, vixData?.vix || 14.5);
 
     let msg = `🦅 *GARUDA NIFTY 50 OPTIONS SNIPER* 🦅\n`;
     msg += `📅 *LTP*: *₹${curr.close}* | SuperTrend (7,3): *₹${curr.supertrend}* [${curr.supertrendDirection}]\n`;
     msg += `🧭 *15m Macro Tide*: ${macro15m.macroTrend} (${macro15m.confidence}% conviction)\n`;
-    msg += `⚡ *India VIX*: ${vixData.vix} [${vixData.regime}]\n`;
+    msg += `⚡ *India VIX*: ${vixLabel}\n`;
     msg += `─────────────────────────\n\n`;
 
     const niftyLotSize = Number(process.env.NIFTY_LOT_SIZE || 65);
@@ -119,8 +138,12 @@ async function handleNiftyQuant() {
     msg += `• Monster Runner: *+${rr.optionMonsterPoints} pts* (+₹${Math.round(rr.optionMonsterPoints * niftyLotSize)} jackpot)\n\n`;
 
     msg += `📊 *Confluence Setup*: *${signal.score}%* [${signal.direction || signal.action || 'NEUTRAL'}]\n`;
-    msg += `• PCR (Synthetic Model): *${optionChain.pcr}* [${optionChain.sentiment}]\n`;
-    msg += `• Key Call Wall: ₹${optionChain.callResistanceWall} | Put Base: ₹${optionChain.putSupportWall}\n`;
+    if (hasLiveOptionChain) {
+      msg += `• PCR (Live NSE): *${optionChain.pcr}* [${optionChain.sentiment}]\n`;
+      msg += `• Key Call Wall: ₹${optionChain.callResistanceWall} | Put Base: ₹${optionChain.putSupportWall}\n`;
+    } else {
+      msg += `• Option Chain: *UNAVAILABLE* (Synthetic fallback suppressed)\n`;
+    }
 
     msg += REGULATORY_FOOTER;
     return { success: true, command: 'nifty', message: msg };

@@ -463,6 +463,19 @@ class MotilalOswalBrokerAdapter extends BrokerAdapter {
       scripcode
     }, { requireLiveEnabled: false });
   }
+
+  async getIndexQuote(symbol) {
+    if (!symbol) throw new Error('INVALID_SYMBOL');
+    const isObj = typeof symbol === 'object';
+    const rawToken = isObj ? (symbol.token ?? symbol.symbolToken ?? symbol.scripcode ?? symbol.symbol) : symbol;
+    if (rawToken === undefined || rawToken === null || String(rawToken).trim() === '') {
+      throw new Error('INVALID_SYMBOL');
+    }
+    return this._request('/rest/report/v3/getindexltpdata', {
+      exchangename: (isObj && symbol.exchange) || 'NSE',
+      scripcode: String(rawToken).trim()
+    }, { requireLiveEnabled: false });
+  }
 }
 MotilalOswalBrokerAdapter._sharedRuntimeAuthToken = null;
 MotilalOswalBrokerAdapter._loginInFlight = null;

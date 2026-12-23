@@ -29,6 +29,30 @@ const MOTILAL_SYMBOL_TOKENS = Object.freeze({
   'ADANIPORTS.NS': { exchange: 'NSE', token: '15083', name: 'Adani Ports' }
 });
 
+function isMotilalIndexSymbol(symbol, env = process.env) {
+  if (!symbol) return false;
+  if (typeof symbol === 'object') {
+    if (symbol.isIndex === true) return true;
+    const rawToken = String(symbol.token ?? symbol.symbolToken ?? symbol.scripcode ?? '').trim();
+    const niftyTok = String(env.MOTILAL_NIFTY_TOKEN || '26000').trim();
+    const bankTok = String(env.MOTILAL_BANKNIFTY_TOKEN || '26009').trim();
+    if (rawToken && (rawToken === niftyTok || rawToken === bankTok)) return true;
+    if (symbol.symbol) return isMotilalIndexSymbol(symbol.symbol, env);
+    return false;
+  }
+  const trimmed = String(symbol).trim().toUpperCase();
+  return (
+    trimmed === '^NSEI' ||
+    trimmed === 'NIFTY' ||
+    trimmed === 'NIFTY 50' ||
+    trimmed === '^NSEBANK' ||
+    trimmed === 'BANKNIFTY' ||
+    trimmed === 'NIFTY BANK' ||
+    trimmed === String(env.MOTILAL_NIFTY_TOKEN || '26000').trim() ||
+    trimmed === String(env.MOTILAL_BANKNIFTY_TOKEN || '26009').trim()
+  );
+}
+
 function isMotilalStrictMode(env = process.env) {
   return String(env.MARKET_DATA_STRICT_BROKER || 'false').toLowerCase() === 'true';
 }
@@ -184,8 +208,13 @@ async function fetchMotilalQuote(symbol, {
       }
     }
 
-    const raw = await adapter.getQuote(resolved);
-    const parsed = parseMotilalLtp(raw, { unit });
+    const useIndexEndpoint = isMotilalIndexSymbol(symbol, env) && typeof adapter.getIndexQuote === 'function';
+    const raw = useIndexEndpoint
+      ? await adapter.getIndexQuote(resolved)
+      : await adapter.getQuote(resolved);
+    // Motilal /rest/report/v3/getindexltpdata returns rupees directly (unlike equity getltpdata which may be paise)
+    const effectiveUnit = useIndexEndpoint ? 'rupees' : unit;
+    const parsed = parseMotilalLtp(raw, { unit: effectiveUnit });
     if (!parsed.ok) {
       return {
         ok: false,
@@ -263,6 +292,7 @@ function hasMotilalConfig(env = process.env) {
 
 module.exports = {
   MOTILAL_SYMBOL_TOKENS,
+  isMotilalIndexSymbol,
   isMotilalStrictMode,
   resolveMotilalSymbol,
   parseMotilalLtp,

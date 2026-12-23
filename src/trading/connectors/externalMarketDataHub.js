@@ -253,7 +253,9 @@ class BinancePublicSpotAdapter extends BaseProviderAdapter {
         low: Math.round(low * 100) / 100,
         close: Math.round(close * 100) / 100,
         volume: 120.5,
-        source: `${this.providerId}:fallback_replay`
+        source: `${this.providerId}:synthetic_fallback`,
+        isLive: false,
+        isSynthetic: true
       });
     }
 
@@ -263,7 +265,10 @@ class BinancePublicSpotAdapter extends BaseProviderAdapter {
       interval,
       candles: bars,
       provenanceHash: crypto.createHash("sha256").update(JSON.stringify(bars)).digest("hex"),
-      sourceType: "HISTORICAL_DETERMINISTIC_REPLAY"
+      sourceType: "SYNTHETIC_FALLBACK",
+      isLive: false,
+      isSynthetic: true,
+      warning: "SYNTHETIC_SINE_WAVE_FALLBACK"
     };
   }
 }

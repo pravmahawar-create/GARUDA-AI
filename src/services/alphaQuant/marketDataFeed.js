@@ -459,7 +459,8 @@ class MarketDataFeed {
       const data = await res.json();
       const quotes = data.chart?.result?.[0]?.indicators?.quote?.[0];
       const validCloses = quotes?.close?.filter(x => x != null) || [];
-      const currentVix = validCloses.length > 0 ? Number(validCloses[validCloses.length - 1].toFixed(2)) : 14.5;
+      const hasLiveVix = validCloses.length > 0;
+      const currentVix = hasLiveVix ? Number(validCloses[validCloses.length - 1].toFixed(2)) : 14.5;
 
       let regime = 'NORMAL_VOLATILITY';
       let slPoints = 18.0;
@@ -484,7 +485,12 @@ class MarketDataFeed {
         recommendedSLPoints: slPoints,
         recommendedTgt1Points: tgt1Points,
         recommendedTgt2Points: tgt2Points,
-        note: `VIX ${currentVix} [${regime}] -> Dynamic SL: ${slPoints} pts | Tgt: ${tgt2Points} pts`
+        isLive: hasLiveVix,
+        isFallback: !hasLiveVix,
+        dataSource: hasLiveVix ? 'YAHOO_INDIAVIX' : 'VIX_FALLBACK_DEFAULT',
+        note: hasLiveVix
+          ? `VIX ${currentVix} [${regime}] -> Dynamic SL: ${slPoints} pts | Tgt: ${tgt2Points} pts`
+          : 'Default baseline volatility profile active (VIX feed unavailable).'
       };
     } catch (err) {
       return {
@@ -493,7 +499,10 @@ class MarketDataFeed {
         recommendedSLPoints: 18.0,
         recommendedTgt1Points: 20.0,
         recommendedTgt2Points: 36.0,
-        note: 'Default baseline volatility profile active.'
+        isLive: false,
+        isFallback: true,
+        dataSource: 'VIX_FALLBACK_DEFAULT',
+        note: 'Default baseline volatility profile active (VIX fetch error).'
       };
     }
   }

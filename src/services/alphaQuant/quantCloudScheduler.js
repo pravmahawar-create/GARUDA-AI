@@ -125,15 +125,20 @@ class QuantCloudScheduler {
     if (dispatchResult && dispatchResult.success !== false) {
       this.lastPulseDateKey = dateKey;
       this.consecutiveFailures = 0;
+      const isSuppressed = Boolean(dispatchResult.suppressed || dispatchResult.blockedByRealDataGate);
       this.lastDeliveryConfirmation = {
         dateKey,
         sentAt: new Date().toISOString(),
         attempts: attempt,
-        status: 'DELIVERED',
+        status: isSuppressed ? 'SUPPRESSED_REAL_DATA_GATE' : 'DELIVERED',
         result: dispatchResult
       };
 
-      console.log(`[QuantCloudScheduler] ✅ Daily Market Pulse successfully dispatched & confirmed for ${dateKey} (attempts: ${attempt}).`);
+      if (isSuppressed) {
+        console.log(`[QuantCloudScheduler] 🚫 Daily Market Pulse suppressed by strict real-data gate for ${dateKey} (${dispatchResult.reason || 'NON_LIVE_OR_NO_TRADE'}).`);
+      } else {
+        console.log(`[QuantCloudScheduler] ✅ Daily Market Pulse successfully dispatched & confirmed for ${dateKey} (attempts: ${attempt}).`);
+      }
 
       // Persist state to survive container restarts
       await defaultPersistenceService.saveSessionState('QUANT_CLOUD_SCHEDULER', {
