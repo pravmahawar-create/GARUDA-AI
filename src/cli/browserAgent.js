@@ -175,15 +175,41 @@ class BrowserToolAbstraction {
     }
     fs.mkdirSync(this.userDataDir, { recursive: true });
     const puppeteer = this._loadPuppeteer();
-    this.browserInstance = await puppeteer.launch({
+    const launchTimeoutMs = Number.isFinite(this.options.launchTimeoutMs) && this.options.launchTimeoutMs > 0
+      ? this.options.launchTimeoutMs
+      : 30000;
+    const launchPromise = puppeteer.launch({
       headless: this.headless,
       userDataDir: this.userDataDir,
+      timeout: launchTimeoutMs,
       args: [
         "--no-sandbox",
         "--disable-setuid-sandbox",
         "--disable-blink-features=AutomationControlled"
       ]
     });
+    let launchTimer = null;
+    let timedOut = false;
+    try {
+      this.browserInstance = await Promise.race([
+        launchPromise,
+        new Promise((_, reject) => {
+          launchTimer = setTimeout(() => {
+            timedOut = true;
+            reject(new Error(`Puppeteer launch timed out after ${launchTimeoutMs}ms`));
+          }, launchTimeoutMs);
+        })
+      ]);
+    } catch (err) {
+      if (timedOut) {
+        launchPromise
+          .then((lateBrowser) => lateBrowser && typeof lateBrowser.close === "function" ? lateBrowser.close().catch(() => {}) : null)
+          .catch(() => {});
+      }
+      throw err;
+    } finally {
+      if (launchTimer) clearTimeout(launchTimer);
+    }
     const pages = typeof this.browserInstance.pages === "function" ? await this.browserInstance.pages() : [];
     this.currentPage = pages.length > 0 ? pages[0] : await this.browserInstance.newPage();
     if (typeof this.currentPage.setViewport === "function") {
