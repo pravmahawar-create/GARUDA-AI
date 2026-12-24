@@ -1,17 +1,17 @@
 {
-  "lastRunAt": "2026-12-23T22:59:38.320Z",
+  "lastRunAt": "2026-12-24T06:10:10.001Z",
   "dryRun": false,
   "status": "OK",
   "sourcesTotal": 4,
   "sourcesSucceeded": 4,
-  "newLessonsAdded": 5,
-  "totalStoredLessons": 29,
+  "newLessonsAdded": 1,
+  "totalStoredLessons": 31,
   "sources": [
     {
       "id": "hn_ai_agents",
       "ok": true,
       "fetched": 8,
-      "added": 4
+      "added": 0
     },
     {
       "id": "hn_security",
@@ -23,13 +23,13 @@
       "id": "github_trending_node",
       "ok": true,
       "fetched": 3,
-      "added": 1
+      "added": 0
     },
     {
       "id": "github_ollama_releases",
       "ok": true,
       "fetched": 3,
-      "added": 0
+      "added": 1
     }
   ]
 }
