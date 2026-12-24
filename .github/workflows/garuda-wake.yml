@@ -1,8 +1,11 @@
 name: GARUDA Wake Keeper
 
 on:
-  schedule:
-    - cron: '*/5 * * * *'
+  # Paused temporarily: Render Hobby 5 GB/month free bandwidth limit exhausted (resets 1 Jan).
+  # Also removed heavy JSON endpoint pings (/api/telegram/knowledge, /api/revenue/metrics)
+  # so re-enabling on a lightweight 14-min cadence won't burn free bandwidth again.
+  # schedule:
+  #   - cron: '*/14 * * * *'
   workflow_dispatch:
 
 permissions:
@@ -13,9 +16,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Ping Render backend (keeps free dyno awake 24x7)
+      - name: Ping Render backend health (lightweight)
         run: |
-          curl -fsS --retry 4 --retry-delay 15 --retry-all-errors --max-time 60 -o /dev/null \
+          curl -fsS --retry 2 --retry-delay 10 --retry-all-errors --max-time 45 -o /dev/null \
             -w "render /api/health -> %{http_code} (%{time_total}s)\n" \
             https://garuda-ai-xfif.onrender.com/api/health || exit 1
 
@@ -23,10 +26,3 @@ jobs:
         run: |
           curl -fsS --max-time 30 -o /dev/null -w "garudaos.in -> %{http_code} (%{time_total}s)\n" \
             https://www.garudaos.in || true
-
-      - name: Wake ABSLI knowledge + revenue checkpoints
-        run: |
-          curl -fsS --max-time 30 -o /dev/null -w "telegram knowledge -> %{http_code}\n" \
-            https://garuda-ai-xfif.onrender.com/api/telegram/knowledge || true
-          curl -fsS --max-time 30 -o /dev/null -w "revenue metrics -> %{http_code}\n" \
-            https://garuda-ai-xfif.onrender.com/api/revenue/metrics || true
