@@ -531,7 +531,7 @@ class ToolRunner {
     try {
       const output = execSync(cleanCmd, {
         cwd: ROOT_DIR,
-        shell: "powershell.exe",
+        shell: process.platform === "win32" ? "powershell.exe" : "/bin/sh",
         encoding: "utf8",
         timeout: options.timeoutMs || 120000,
         maxBuffer: 5 * 1024 * 1024
@@ -622,7 +622,11 @@ class ToolRunner {
       let settled = false;
       const maxBuf = 2 * 1024 * 1024;
 
-      const child = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", cleanCmd], {
+      const shellCmd = process.platform === "win32" ? "powershell.exe" : "/bin/sh";
+      const shellArgs = process.platform === "win32"
+        ? ["-NoProfile", "-NonInteractive", "-Command", cleanCmd]
+        : ["-c", cleanCmd];
+      const child = spawn(shellCmd, shellArgs, {
         cwd: options.rootDir || ROOT_DIR,
         stdio: ["ignore", "pipe", "pipe"],
         windowsHide: true

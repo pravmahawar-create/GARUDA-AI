@@ -681,7 +681,7 @@ test("ModelRouter Gemini adapter ignores thought: true parts and runAgentTurn st
             toolCalls: [
               { id: "c1", name: "write_file", arguments: { filePath: "a.js", content: "const a = 1;\n" } },
               { id: "c2", name: "write_file", arguments: { filePath: "b.js", content: "const b = 2;\n" } },
-              { id: "c3", name: "run_command", arguments: { cmd: "Write-Output 'STREAM_OK'" } }
+              { id: "c3", name: "run_command", arguments: { cmd: "echo STREAM_OK" } }
             ],
             isMockFallback: false
           };

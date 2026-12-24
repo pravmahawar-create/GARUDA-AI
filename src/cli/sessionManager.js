@@ -11,6 +11,17 @@ const crypto = require("crypto");
 
 const DEFAULT_SESSIONS_DIR = path.resolve(__dirname, "..", "..", ".garuda", "sessions");
 
+let _lastTimestampMs = 0;
+function nextMonotonicMs() {
+  const now = Date.now();
+  if (now <= _lastTimestampMs) {
+    _lastTimestampMs += 1;
+  } else {
+    _lastTimestampMs = now;
+  }
+  return _lastTimestampMs;
+}
+
 class SessionManager {
   constructor(sessionsDir = process.env.GARUDA_SESSIONS_DIR || DEFAULT_SESSIONS_DIR) {
     this.sessionsDir = path.resolve(sessionsDir);
@@ -180,8 +191,9 @@ class SessionManager {
 
   createSession(initialData = {}) {
     this._ensureDir();
-    const sessionId = `session_${Date.now()}_${crypto.randomBytes(4).toString("hex")}`;
-    const now = new Date().toISOString();
+    const nowMs = nextMonotonicMs();
+    const sessionId = `session_${nowMs}_${crypto.randomBytes(4).toString("hex")}`;
+    const now = new Date(nowMs).toISOString();
 
     const session = {
       id: sessionId,
@@ -209,7 +221,7 @@ class SessionManager {
     this._ensureDir();
 
     session.id = cleanId;
-    session.updatedAt = new Date().toISOString();
+    session.updatedAt = new Date(nextMonotonicMs()).toISOString();
 
     // Sanitize any potential secret values before writing to disk
     const sanitized = this._redact(session);
@@ -302,8 +314,12 @@ class SessionManager {
         }
       }
 
-      // Sort newest first
-      return sessions.sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt));
+      // Sort newest first with deterministic ID tie-breaker
+      return sessions.sort((a, b) => {
+        const diff = (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0);
+        if (diff !== 0) return diff;
+        return String(b.id || "").localeCompare(String(a.id || ""));
+      });
     } catch (_) {
       return [];
     }

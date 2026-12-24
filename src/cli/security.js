@@ -40,21 +40,37 @@ function resolveSafeRepositoryPath(requestedPath, rootDir) {
     throw new Error("🛡️ GARUDA SECURITY BLOCK: Null byte injection detected in path.");
   }
 
-  // Reject URL-encoded path traversal attempts
+  // Reject UNC paths (\\server\share, //server/share, \/server/share, /\server\share) and Windows device namespaces (\\?\, \\.\) cross-platform
+  if (/^[\\/]{2}/.test(requestedPath)) {
+    throw new Error(
+      `🛡️ GARUDA SECURITY BLOCK: UNC/network path escapes repository boundary.\n` +
+      `Requested:  ${requestedPath}\n` +
+      `Repository: ${baseRoot}`
+    );
+  }
+
+  // Reject URL-encoded path traversal attempts (including multi-layer encoding)
   if (requestedPath.includes("%")) {
-    try {
-      const decoded = decodeURIComponent(requestedPath);
-      if (decoded !== requestedPath) {
-        const decodedResolved = path.isAbsolute(decoded)
-          ? path.resolve(decoded)
-          : path.resolve(baseRoot, decoded);
-        const normDecoded = normalizePath(decodedResolved);
-        if (normDecoded !== canonicalRoot && !normDecoded.startsWith(canonicalRoot + path.sep)) {
-          throw new Error("🛡️ GARUDA SECURITY BLOCK: Encoded path traversal escapes repository boundary.");
-        }
+    let decoded = requestedPath;
+    for (let i = 0; i < 5; i++) {
+      let nextDecoded;
+      try {
+        nextDecoded = decodeURIComponent(decoded);
+      } catch (_) {
+        break;
       }
-    } catch (decErr) {
-      if (decErr.message.includes("GARUDA SECURITY BLOCK")) throw decErr;
+      if (nextDecoded === decoded) break;
+      decoded = nextDecoded;
+      if (/^[\\/]{2}/.test(decoded)) {
+        throw new Error("🛡️ GARUDA SECURITY BLOCK: Encoded UNC/network path escapes repository boundary.");
+      }
+      const decodedResolved = path.isAbsolute(decoded)
+        ? path.resolve(decoded)
+        : path.resolve(baseRoot, decoded);
+      const normDecoded = normalizePath(decodedResolved);
+      if (normDecoded !== canonicalRoot && !normDecoded.startsWith(canonicalRoot + path.sep)) {
+        throw new Error("🛡️ GARUDA SECURITY BLOCK: Encoded path traversal escapes repository boundary.");
+      }
     }
   }
 

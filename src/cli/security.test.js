@@ -146,6 +146,21 @@ test("B1: blocks UNC host escapes", () => {
   assert.throws(() => {
     resolveSafeRepositoryPath("\\\\localhost\\c$\\Windows", ROOT);
   }, /escapes repository boundary/);
+  assert.throws(() => {
+    resolveSafeRepositoryPath("//localhost/c$/Windows", ROOT);
+  }, /escapes repository boundary/);
+  assert.throws(() => {
+    resolveSafeRepositoryPath("\\/localhost/c$/Windows", ROOT);
+  }, /escapes repository boundary/);
+  assert.throws(() => {
+    resolveSafeRepositoryPath("/\\localhost\\c$\\Windows", ROOT);
+  }, /escapes repository boundary/);
+  assert.throws(() => {
+    resolveSafeRepositoryPath("%5c%5clocalhost%5cc$%5cWindows", ROOT);
+  }, /escapes repository boundary/);
+  assert.throws(() => {
+    resolveSafeRepositoryPath("%255c%255clocalhost%255cc%2524%255cWindows", ROOT);
+  }, /escapes repository boundary/);
 });
 
 test("B2: intercepts chained command injection (semicolon, &&, ||)", () => {
