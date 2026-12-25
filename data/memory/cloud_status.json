@@ -1,11 +1,11 @@
 {
-  "lastRunAt": "2026-12-25T06:04:44.388Z",
+  "lastRunAt": "2026-12-25T13:51:51.224Z",
   "dryRun": false,
   "status": "OK",
   "sourcesTotal": 4,
   "sourcesSucceeded": 4,
-  "newLessonsAdded": 2,
-  "totalStoredLessons": 39,
+  "newLessonsAdded": 1,
+  "totalStoredLessons": 41,
   "sources": [
     {
       "id": "hn_ai_agents",
@@ -29,7 +29,7 @@
       "id": "github_ollama_releases",
       "ok": true,
       "fetched": 3,
-      "added": 1
+      "added": 0
     }
   ]
 }
