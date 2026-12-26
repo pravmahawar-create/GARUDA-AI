@@ -23,11 +23,14 @@ jobs:
         with:
           node-version: 24
 
-      - name: Install Dependencies
-        run: npm install
+      - name: Install Minimal Outreach Dependencies
+        run: |
+          mkdir -p "$RUNNER_TEMP/garuda-outreach-deps"
+          npm install --prefix "$RUNNER_TEMP/garuda-outreach-deps" --no-save --no-audit --no-fund nodemailer dotenv
 
       - name: Execute Safe Outreach Batch in Cloud
         env:
+          NODE_PATH: ${{ runner.temp }}/garuda-outreach-deps/node_modules
           GARUDA_EMAIL_HOST: ${{ secrets.GARUDA_EMAIL_HOST || 'smtp.zoho.in' }}
           GARUDA_EMAIL_PORT: ${{ secrets.GARUDA_EMAIL_PORT || '465' }}
           GARUDA_EMAIL_USER: ${{ secrets.GARUDA_EMAIL_USER || 'praveen@garudaos.in' }}
