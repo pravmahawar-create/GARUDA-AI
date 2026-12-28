@@ -1,17 +1,17 @@
 {
-  "lastRunAt": "2026-12-27T22:19:31.181Z",
+  "lastRunAt": "2026-12-28T06:41:58.022Z",
   "dryRun": false,
   "status": "OK",
   "sourcesTotal": 4,
   "sourcesSucceeded": 4,
-  "newLessonsAdded": 0,
-  "totalStoredLessons": 52,
+  "newLessonsAdded": 2,
+  "totalStoredLessons": 55,
   "sources": [
     {
       "id": "hn_ai_agents",
       "ok": true,
       "fetched": 8,
-      "added": 0
+      "added": 2
     },
     {
       "id": "hn_security",
