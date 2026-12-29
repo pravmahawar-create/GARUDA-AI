@@ -1,22 +1,24 @@
 {
-  "lastRunAt": "2026-12-29T07:12:59.566Z",
+  "lastRunAt": "2026-12-29T20:00:19.207Z",
   "dryRun": false,
   "status": "OK",
   "sourcesTotal": 4,
-  "sourcesSucceeded": 4,
-  "newLessonsAdded": 1,
-  "totalStoredLessons": 58,
+  "sourcesSucceeded": 2,
+  "newLessonsAdded": 0,
+  "totalStoredLessons": 59,
   "sources": [
     {
       "id": "hn_ai_agents",
-      "ok": true,
-      "fetched": 8,
-      "added": 1
+      "ok": false,
+      "error": "Timeout after 12000ms",
+      "fetched": 0,
+      "added": 0
     },
     {
       "id": "hn_security",
-      "ok": true,
-      "fetched": 1,
+      "ok": false,
+      "error": "Timeout after 12000ms",
+      "fetched": 0,
       "added": 0
     },
     {
