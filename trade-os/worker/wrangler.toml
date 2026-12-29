@@ -1,0 +1,17 @@
+name = "garuda-tradeos-ai-proxy"
+main = "src/index.js"
+compatibility_date = "2026-01-01"
+
+[vars]
+# Comma-separated allowed origins, or "*" for mobile WebView + web preview
+ALLOWED_ORIGINS = "*"
+# Max JSON payload size in bytes (20 MB)
+MAX_BODY_BYTES = "20971520"
+
+# IMPORTANT:
+# Never put API keys or ACCESS_PIN in this file.
+# Set secrets securely using:
+#   wrangler secret put GEMINI_API_KEY
+#   wrangler secret put OPENROUTER_API_KEY
+#   wrangler secret put GROQ_API_KEY
+#   wrangler secret put ACCESS_PIN

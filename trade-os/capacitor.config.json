@@ -1,0 +1,16 @@
+{
+  "appId": "in.garudaos.tradeos",
+  "appName": "GARUDA TradeOS",
+  "webDir": "dist",
+  "bundledWebRuntime": false,
+  "android": {
+    "backgroundColor": "#0F141B",
+    "allowMixedContent": false
+  },
+  "plugins": {
+    "StatusBar": {
+      "style": "DARK",
+      "backgroundColor": "#0F141B"
+    }
+  }
+}
