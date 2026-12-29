@@ -26,9 +26,18 @@ class PositionalSwingAgent {
       return { agentId: this.agentId, symbol, opportunity: null, reason: "UNSUPPORTED_SYMBOL" };
     }
 
-    const bars = bars1h || this.marketDataEngine.generateSyntheticBars({ symbol, count: 120, intervalMinutes: 60 });
-    if (bars.length < 50) {
+    const bars = bars1h === null || bars1h === undefined
+      ? this.marketDataEngine.generateSyntheticBars({ symbol, count: 120, intervalMinutes: 60 })
+      : bars1h;
+    if (!Array.isArray(bars) || bars.length < 50) {
       return { agentId: this.agentId, symbol, opportunity: null, reason: "INSUFFICIENT_DATA" };
+    }
+
+    const hasInvalidBar = bars.some(
+      (b) => !b || typeof b.close !== "number" || !Number.isFinite(b.close) || b.close <= 0
+    );
+    if (hasInvalidBar) {
+      return { agentId: this.agentId, symbol, opportunity: null, reason: "INVALID_BAR_DATA" };
     }
 
     const prices = bars.map((b) => b.close);
@@ -39,22 +48,27 @@ class PositionalSwingAgent {
 
     const idx = bars.length - 1;
     const currentPrice = prices[idx];
-    const currentAtr = atr[idx] || (currentPrice * 0.015);
-    const currentRsi = rsi[idx] || 50;
+    const currentEma20 = ema20[idx];
+    const currentAtr = Number.isFinite(atr[idx]) && atr[idx] > 0 ? atr[idx] : (currentPrice * 0.015);
+    const currentRsi = Number.isFinite(rsi[idx]) ? rsi[idx] : 50;
 
-    // Daily Macro Trend (Resample 24 bars)
+    if (!Number.isFinite(currentPrice) || currentPrice <= 0 || !Number.isFinite(currentEma20) || currentEma20 <= 0) {
+      return { agentId: this.agentId, symbol, opportunity: null, reason: "INVALID_INDICATOR_STATE" };
+    }
+
+    // Daily Macro Trend (Resample 6 hourly bars per block)
     const barsDaily = this.marketDataEngine.resampleBars(bars, 6);
-    const pricesDaily = barsDaily.map((b) => b.close);
-    const dailyTrendBullish = pricesDaily.length > 5 ? pricesDaily[pricesDaily.length - 1] > pricesDaily[0] : true;
+    const pricesDaily = Array.isArray(barsDaily) ? barsDaily.map((b) => b.close).filter((v) => Number.isFinite(v) && v > 0) : [];
+    const dailyTrendBullish = pricesDaily.length > 5 ? pricesDaily[pricesDaily.length - 1] >= pricesDaily[0] : true;
 
     let side = null;
     let rationale = "";
 
     // Pullback to 20 EMA in strong macro trend
-    if (dailyTrendBullish && currentPrice >= ema20[idx] * 0.995 && currentPrice <= ema20[idx] * 1.01 && currentRsi >= 48) {
+    if (dailyTrendBullish && currentPrice >= currentEma20 * 0.995 && currentPrice <= currentEma20 * 1.01 && currentRsi >= 48) {
       side = "BUY";
       rationale = "Multi-day trend pullback into 20 EMA support with healthy RSI reset.";
-    } else if (!dailyTrendBullish && currentPrice <= ema20[idx] * 1.005 && currentPrice >= ema20[idx] * 0.99 && currentRsi <= 52) {
+    } else if (!dailyTrendBullish && currentPrice <= currentEma20 * 1.005 && currentPrice >= currentEma20 * 0.99 && currentRsi <= 52) {
       side = "SELL";
       rationale = "Multi-day downtrend retracement into 20 EMA resistance.";
     }
@@ -64,9 +78,15 @@ class PositionalSwingAgent {
     }
 
     const stopDistance = Number((currentAtr * 2.2).toFixed(2));
+    if (!Number.isFinite(stopDistance) || stopDistance <= 0) {
+      return { agentId: this.agentId, symbol, opportunity: null, reason: "INVALID_VOLATILITY_DISTANCE" };
+    }
     const stopLoss = side === "BUY" ? Number((currentPrice - stopDistance).toFixed(2)) : Number((currentPrice + stopDistance).toFixed(2));
     const targetDistance = Number((stopDistance * 2.5).toFixed(2)); // 1:2.5 Risk to Reward for swings
     const takeProfit = side === "BUY" ? Number((currentPrice + targetDistance).toFixed(2)) : Number((currentPrice - targetDistance).toFixed(2));
+    if (stopLoss <= 0 || takeProfit <= 0) {
+      return { agentId: this.agentId, symbol, opportunity: null, reason: "INVALID_SL_TP_GEOMETRY" };
+    }
 
     return {
       agentId: this.agentId,

@@ -1,7 +1,8 @@
 /**
  * 🦅 GARUDA OS — CTP-02.2 Indian Equity & Positional Market Data Connector
  * Covers NSE Equities & Indices (NIFTY 50, BANKNIFTY, RELIANCE, TCS, INFY, HDFCBANK)
- * Distinguishes between Authorized Live Data, Historical Archive, and Blocked Broker States
+ * Strictly wired to official Motilal Oswal moAPI (MOTILAL_MOAPI) for live quotes.
+ * Strictly NO Yahoo Finance and NO silent synthetic fallback disguised as live data.
  */
 
 const { BaseMarketDataConnector } = require("./baseConnector");
@@ -12,7 +13,7 @@ class IndianEquityMarketDataConnector extends BaseMarketDataConnector {
   constructor(options = {}) {
     super({
       connectorId: options.connectorId || "connector_nse_equity",
-      name: "NSEEquityConnector (Indian Markets)",
+      name: "NSEEquityConnector (Motilal Oswal moAPI)",
       market: "nse_equity",
       permittedInstruments: [
         "NSE:NIFTY50",
@@ -22,19 +23,25 @@ class IndianEquityMarketDataConnector extends BaseMarketDataConnector {
         "NSE:INFY",
         "NSE:HDFCBANK"
       ],
-      sourceType: options.sourceType || "SYNTHETIC_FALLBACK"
+      sourceType: options.sourceType || "LIVE_DATA_UNAVAILABLE"
     });
-    // In paper mode without live broker credentials, direct live streaming is blocked.
-    // Note: Motilal Oswal moAPI provides read-only LTP/quote snapshots, NOT historical OHLC candles.
-    this.brokerStreamingAvailable = Boolean(options.brokerStreamingAvailable);
+    // Motilal Oswal moAPI provides official read-only LTP/index quote snapshots, NOT historical OHLC candles.
+    this.brokerStreamingAvailable = Boolean(options.brokerStreamingAvailable || hasMotilalConfig());
     this.motilalAdapter = options.motilalAdapter !== undefined
       ? options.motilalAdapter
       : (hasMotilalConfig() ? new MotilalOswalBrokerAdapter() : null);
-    this.status = this.brokerStreamingAvailable ? "QUOTE_ONLY_NO_HISTORICAL_CANDLES" : "SYNTHETIC_FALLBACK_ACTIVE";
+    this.status = this.brokerStreamingAvailable ? "QUOTE_ONLY_NO_HISTORICAL_CANDLES" : "LIVE_DATA_UNAVAILABLE";
+  }
+
+  _toLookupSymbol(symbol) {
+    const normalized = String(symbol).replace(/^NSE:/i, "").trim().toUpperCase();
+    if (normalized === "NIFTY50") return "^NSEI";
+    if (normalized === "BANKNIFTY") return "^NSEBANK";
+    return `${normalized}.NS`;
   }
 
   /**
-   * Read-only live quote via Motilal Oswal moAPI (never places orders, respects MOTILAL_LIVE_ENABLED=false).
+   * Read-only live quote via official Motilal Oswal moAPI (never places orders, respects MOTILAL_LIVE_ENABLED=false).
    */
   async fetchLiveQuote(symbol, options = {}) {
     this.recordHeartbeat();
@@ -42,19 +49,20 @@ class IndianEquityMarketDataConnector extends BaseMarketDataConnector {
       throw new Error(`INSTRUMENT_NOT_PERMITTED: ${symbol} is not authorized for Indian Equity connector`);
     }
 
-    const normalized = String(symbol).replace(/^NSE:/i, "").trim().toUpperCase();
-    const lookupSymbol = normalized === "NIFTY50" ? "^NSEI"
-      : normalized === "BANKNIFTY" ? "^NSEBANK"
-      : `${normalized}.NS`;
-
+    const lookupSymbol = this._toLookupSymbol(symbol);
     const adapter = options.motilalAdapter || this.motilalAdapter || (hasMotilalConfig() ? new MotilalOswalBrokerAdapter() : null);
     const quote = await fetchMotilalQuote(lookupSymbol, { adapter });
     if (quote.ok) {
       this.lastSuccessfulSync = new Date().toISOString();
       return {
+        ok: true,
         symbol,
         lookupSymbol,
         price: quote.price,
+        rawLtp: quote.rawLtp,
+        unit: quote.unit,
+        exchange: quote.exchange,
+        token: quote.token,
         isLive: true,
         isBrokerLive: true,
         isSynthetic: false,
@@ -64,6 +72,7 @@ class IndianEquityMarketDataConnector extends BaseMarketDataConnector {
     }
 
     return {
+      ok: false,
       symbol,
       lookupSymbol,
       price: null,
@@ -82,33 +91,62 @@ class IndianEquityMarketDataConnector extends BaseMarketDataConnector {
       throw new Error(`INSTRUMENT_NOT_PERMITTED: ${symbol} is not authorized for Indian Equity connector`);
     }
 
-    // Strict Anti-Fabrication Law: NEVER label synthetic sine-wave bars as LIVE_STREAM or VERIFIED/AUTHORITATIVE.
-    // Motilal Oswal moAPI does not expose a historical OHLC candle endpoint; fallback bars are explicitly synthetic.
-    this.sourceType = "SYNTHETIC_FALLBACK";
-    this.status = this.brokerStreamingAvailable ? "QUOTE_ONLY_NO_HISTORICAL_CANDLES" : "SYNTHETIC_FALLBACK_ACTIVE";
+    // Explicit opt-in only for isolated offline unit tests
+    if (options.allowSynthetic === true) {
+      this.sourceType = "SYNTHETIC_FALLBACK";
+      this.status = "SYNTHETIC_FALLBACK_ACTIVE";
 
-    const bars = this._generateSyntheticReplayBars(symbol, timeframe, options);
-    const val = this.validateBarSeries(bars);
-    if (!val.isValid) {
-      this.recordError(new Error(`SYNTHETIC_VALIDATION_ERROR: ${val.reason}`));
-      throw new Error(`Corrupt synthetic series: ${val.reason}`);
+      const bars = this._generateSyntheticReplayBars(symbol, timeframe, options);
+      const val = this.validateBarSeries(bars);
+      if (!val.isValid) {
+        this.recordError(new Error(`SYNTHETIC_VALIDATION_ERROR: ${val.reason}`));
+        throw new Error(`Corrupt synthetic series: ${val.reason}`);
+      }
+
+      this.lastSuccessfulSync = new Date().toISOString();
+      this.candleCache.set(`${symbol}:${timeframe}`, bars);
+
+      return {
+        symbol,
+        timeframe,
+        bars,
+        count: bars.length,
+        provenanceHash: this.computeProvenanceHash(bars),
+        sourceType: "SYNTHETIC_FALLBACK",
+        dataSource: "SYNTHETIC_FALLBACK",
+        isLiveMarket: false,
+        isLive: false,
+        isHistorical: false,
+        isSynthetic: true,
+        governanceNotice: "EXPLICIT_SYNTHETIC_FIXTURE_ENABLED"
+      };
     }
 
-    this.lastSuccessfulSync = new Date().toISOString();
-    this.candleCache.set(`${symbol}:${timeframe}`, bars);
+    // Strict Anti-Fabrication & No-Yahoo Law:
+    // Motilal Oswal moAPI exposes official live LTP quotes only — NO historical OHLC candle endpoint.
+    let liveQuote = null;
+    if (options.probeMotilal === true && (this.motilalAdapter || hasMotilalConfig())) {
+      liveQuote = await this.fetchLiveQuote(symbol, options).catch(() => null);
+    }
+
+    this.sourceType = "LIVE_DATA_UNAVAILABLE";
+    this.status = this.brokerStreamingAvailable ? "QUOTE_ONLY_NO_HISTORICAL_CANDLES" : "LIVE_DATA_UNAVAILABLE";
 
     return {
       symbol,
       timeframe,
-      bars,
-      count: bars.length,
-      provenanceHash: this.computeProvenanceHash(bars),
-      sourceType: "SYNTHETIC_FALLBACK",
+      bars: [],
+      count: 0,
+      provenanceHash: null,
+      sourceType: "LIVE_DATA_UNAVAILABLE",
+      dataSource: this.brokerStreamingAvailable ? "MOTILAL_QUOTE_ONLY_NO_HISTORICAL_CANDLES" : "MOTILAL_UNAVAILABLE",
+      status: "LIVE_DATA_UNAVAILABLE",
       isLiveMarket: false,
       isLive: false,
       isHistorical: false,
-      isSynthetic: true,
-      governanceNotice: "SYNTHETIC_FALLBACK_NO_HISTORICAL_CANDLES_API"
+      isSynthetic: false,
+      liveQuote,
+      governanceNotice: "MOTILAL_MOAPI_EXPOSES_LTP_QUOTES_ONLY_NO_HISTORICAL_OHLC_NO_YAHOO_NO_SILENT_SYNTHETIC"
     };
   }
 
@@ -121,7 +159,8 @@ class IndianEquityMarketDataConnector extends BaseMarketDataConnector {
     else if (symbol.includes("INFY")) basePrice = 1880;
     else if (symbol.includes("HDFCBANK")) basePrice = 1680;
 
-    const count = options.limit || 40;
+    const requestedCount = Number(options.count ?? options.limit ?? 40);
+    const count = Number.isFinite(requestedCount) && requestedCount > 0 ? Math.min(500, Math.floor(requestedCount)) : 40;
     const intervalMinutes = timeframe === "1H" ? 60 : timeframe === "4H" ? 240 : timeframe === "1D" ? 1440 : 15;
     const baseTime = new Date("2026-11-20T09:15:00.000Z").getTime();
 

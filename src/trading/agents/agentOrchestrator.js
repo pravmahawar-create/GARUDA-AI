@@ -248,6 +248,7 @@ class AgentOrchestrator {
     const opportunities = [];
     const executionResults = [];
     const closedPositionsInCycle = [];
+    const latestPrices = {};
 
     // 0. Mark-to-Market & SL/TP auto-triggers for all existing open positions
     const portfolio = this.portfolioManager.getOrCreatePortfolio(tenantId);
@@ -258,6 +259,9 @@ class AgentOrchestrator {
           const currentPrice = barData && barData.bars && barData.bars.length > 0
             ? barData.bars[barData.bars.length - 1].close
             : pos.currentPrice || pos.entryPrice;
+          if (typeof currentPrice === "number" && Number.isFinite(currentPrice) && currentPrice > 0) {
+            latestPrices[sym] = currentPrice;
+          }
           const updateRes = this.processPriceUpdate({ symbol: sym, currentPrice, tenantId });
           if (updateRes.closedPositionsCount > 0) {
             closedPositionsInCycle.push(...updateRes.closedPositions);
@@ -267,6 +271,16 @@ class AgentOrchestrator {
         }
       }
     }
+
+    // Helper to record latest close from fetched bars
+    const recordLatestPrice = (sym, bars) => {
+      if (Array.isArray(bars) && bars.length > 0) {
+        const lastClose = bars[bars.length - 1]?.close;
+        if (typeof lastClose === "number" && Number.isFinite(lastClose) && lastClose > 0) {
+          latestPrices[sym] = lastClose;
+        }
+      }
+    };
 
     // Helper to evaluate agent safely
     const evaluateAgent = async (agentKey, scanFn, isSessionOpen) => {
@@ -303,40 +317,83 @@ class AgentOrchestrator {
     // 1. Scan Indian Equities (Alpha-India Agent)
     await evaluateAgent("alpha_india", async () => {
       const barsObj = await this.alphaIndia.loadMarketBars("NSE:NIFTY50", "15M", { count: 60 }).catch(() => null);
+      recordLatestPrice("NSE:NIFTY50", barsObj?.bars);
       return this.alphaIndia.analyzeMarket({ symbol: "NSE:NIFTY50", bars15m: barsObj?.bars });
     }, sessionStatus.isIndiaOpen);
 
     // 2. Scan Swing Assets (Positional-Swing Agent)
     await evaluateAgent("positional_swing", async () => {
       const barsObj = await this.positionalSwing.loadMarketBars("NSE:RELIANCE", "1H", { count: 60 }).catch(() => null);
+      recordLatestPrice("NSE:RELIANCE", barsObj?.bars);
       return this.positionalSwing.analyzeMarket({ symbol: "NSE:RELIANCE", bars1h: barsObj?.bars });
     }, sessionStatus.isIndiaOpen || sessionStatus.isUsOpen);
 
     // 3. Scan Crypto (Crypto Agent)
     await evaluateAgent("crypto_agent", async () => {
       const barsObj = await this.crypto.loadMarketBars("BINANCE:BTCUSDT", "15M", { count: 60 }).catch(() => null);
+      recordLatestPrice("BINANCE:BTCUSDT", barsObj?.bars);
       return this.crypto.analyzeMarket({ symbol: "BINANCE:BTCUSDT", bars15m: barsObj?.bars });
     }, sessionStatus.isCryptoOpen);
 
     // 4. Scan Forex (Forex Agent)
     await evaluateAgent("forex_agent", async () => {
       const barsObj = await this.forex.loadMarketBars("NSE:USDINR", "15M", { count: 60 }).catch(() => null);
+      recordLatestPrice("NSE:USDINR", barsObj?.bars);
       return this.forex.analyzeMarket({ symbol: "NSE:USDINR", clientJurisdiction, bars15m: barsObj?.bars });
     }, sessionStatus.isForexOpen);
+
+    // 4.5 Resolve active/expired paper signals against latest fetched prices
+    let resolvedSignalsCount = 0;
+    try {
+      const resolved = this.tradeAssistService.evaluateSignalOutcomes(latestPrices);
+      resolvedSignalsCount = Array.isArray(resolved) ? resolved.length : 0;
+    } catch (outcomeErr) {
+      // Non-fatal: keep cycle resilient
+    }
 
     this.latestOpportunities = opportunities;
 
     // 5. Route Opportunities through Trade Assist & RiskSentinel
     for (const opp of opportunities) {
+      if (
+        !opp ||
+        typeof opp.symbol !== "string" || !opp.symbol.trim() ||
+        typeof opp.entryPrice !== "number" || !Number.isFinite(opp.entryPrice) || opp.entryPrice <= 0 ||
+        typeof opp.stopLoss !== "number" || !Number.isFinite(opp.stopLoss) || opp.stopLoss <= 0 ||
+        typeof opp.takeProfit !== "number" || !Number.isFinite(opp.takeProfit) || opp.takeProfit <= 0 ||
+        typeof opp.suggestedQuantity !== "number" || !Number.isFinite(opp.suggestedQuantity) || opp.suggestedQuantity <= 0
+      ) {
+        executionResults.push({
+          status: "REJECTED_MALFORMED_OPPORTUNITY",
+          symbol: opp?.symbol || "UNKNOWN",
+          agent: opp?.agent || "unknown",
+          reason: "INVALID_OPPORTUNITY_FIELDS"
+        });
+        continue;
+      }
+
       this.eventBus.emit("OPPORTUNITY_GENERATED", opp);
+
+      const isCrypto = opp.symbol.startsWith("BINANCE:");
+      const isForex = opp.agent === "forex_agent" || opp.symbol.startsWith("FX:") || /USDINR|EURINR|GBPINR|JPYINR/.test(opp.symbol);
+      const isInternational = opp.symbol.startsWith("NASDAQ:") || opp.symbol.startsWith("NYSE:") || opp.symbol.startsWith("CME:");
+      const exchange = opp.symbol.includes(":") ? opp.symbol.split(":")[0] : (isCrypto ? "BINANCE" : "NSE");
+      const assetClass = isCrypto
+        ? "CRYPTO_DERIVATIVE"
+        : isForex
+          ? "CURRENCY_DERIVATIVE"
+          : isInternational
+            ? "INTERNATIONAL_EQUITY"
+            : "EQUITY_INDEX";
+      const market = opp.market || (isCrypto ? "crypto" : isForex ? "forex" : isInternational ? "international" : "india");
 
       // Create Universal Trade Signal Contract (Mode B: Trade Assist)
       const signalContract = this.tradeAssistService.createSignalContract({
         agentId: opp.agent,
         symbol: opp.symbol,
-        exchange: opp.symbol.startsWith("BINANCE:") ? "BINANCE" : "NSE",
-        assetClass: opp.symbol.startsWith("BINANCE:") ? "CRYPTO_DERIVATIVE" : "EQUITY_INDEX",
-        market: opp.market || "india",
+        exchange,
+        assetClass,
+        market,
         jurisdiction: opp.jurisdiction || "IN",
         regime: opp.regime || "SIDEWAYS",
         direction: opp.side === "BUY" ? "LONG" : "SHORT",
@@ -438,6 +495,7 @@ class AgentOrchestrator {
       opportunitiesCount: opportunities.length,
       opportunities,
       executionResults,
+      resolvedSignalsCount,
       closedPositionsCount: closedPositionsInCycle.length,
       closedPositions: closedPositionsInCycle,
       portfolioSummary: this.portfolioManager.getSummary(tenantId),
@@ -632,8 +690,25 @@ class AgentOrchestrator {
   }
 
   getPerformanceAttribution() {
+    const examReport = typeof this.tradeAssistService.getAgentExamReport === "function"
+      ? this.tradeAssistService.getAgentExamReport()
+      : {};
     const attribution = {};
     for (const [key, agent] of this.agentRegistry.entries()) {
+      const exam = examReport[key] || {
+        totalSignals: 0,
+        activeSignals: 0,
+        expiredSignals: 0,
+        resolvedTrades: 0,
+        targetHits: 0,
+        stopLossHits: 0,
+        wins: 0,
+        losses: 0,
+        winRatePct: 0.0,
+        profitFactor: 0,
+        expectancy: 0,
+        totalNetPnl: 0
+      };
       attribution[key] = {
         id: agent.id,
         name: agent.name,
@@ -642,7 +717,15 @@ class AgentOrchestrator {
         opportunitiesGenerated: agent.opportunitiesGenerated,
         executedTradesCount: agent.executedTradesCount,
         errorsCount: agent.errorsCount,
-        winRatePct: agent.executedTradesCount > 0 ? 66.7 : 0.0,
+        winRatePct: exam.winRatePct,
+        resolvedTrades: exam.resolvedTrades,
+        targetHits: exam.targetHits,
+        stopLossHits: exam.stopLossHits,
+        expiredSignals: exam.expiredSignals,
+        activeSignals: exam.activeSignals,
+        profitFactor: exam.profitFactor,
+        expectancy: exam.expectancy,
+        totalNetPnl: exam.totalNetPnl,
         status: agent.status
       };
     }

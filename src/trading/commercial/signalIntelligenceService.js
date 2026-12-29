@@ -137,6 +137,14 @@ class SignalIntelligenceService {
     const support = Number((Math.min(...bars15m.slice(-15).map((b) => b.low))).toFixed(2));
     const resistance = Number((Math.max(...bars15m.slice(-15).map((b) => b.high))).toFixed(2));
 
+    const symUpper = String(symbol || "").toUpperCase();
+    const currencySymbol = (symUpper.startsWith("BINANCE:") || symUpper.endsWith("USDT") || symUpper.startsWith("NASDAQ:") || symUpper.startsWith("CME:") || symUpper.startsWith("NYSE:") || symUpper === "FX:EURUSD")
+      ? "$"
+      : symUpper.endsWith("EUR") ? "€"
+      : symUpper.endsWith("GBP") ? "£"
+      : "₹";
+    const currencyTag = (symUpper.startsWith("BINANCE:") || symUpper.endsWith("USDT")) ? " USDT" : "";
+
     return {
       reportId: `sig_${Date.now()}_${symbol.replace(/[^a-zA-Z0-9]/g, "_")}`,
       tenantId,
@@ -152,9 +160,9 @@ class SignalIntelligenceService {
       supportLevel: support,
       resistanceLevel: resistance,
       invalidationCriteria: overallDirection.includes("BULLISH")
-        ? `Strict stop / invalidation on breakdown below ₹${support}`
+        ? `Strict stop / invalidation on breakdown below ${currencySymbol}${support}${currencyTag}`
         : overallDirection.includes("BEARISH")
-        ? `Strict stop / invalidation on breakout above ₹${resistance}`
+        ? `Strict stop / invalidation on breakout above ${currencySymbol}${resistance}${currencyTag}`
         : "Mean-reversion boundaries active; monitor range breakout",
       complianceNotice: "GARUDA Signal Intelligence provides quantitative research telemetry only. Independent decision-making required. Zero guaranteed returns.",
       generatedAt: new Date().toISOString()

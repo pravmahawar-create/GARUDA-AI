@@ -40,9 +40,18 @@ class ForexAgent {
       };
     }
 
-    const bars = bars15m || this.marketDataEngine.generateSyntheticBars({ symbol, startPrice: symbol.includes("INR") ? 84.5 : 1.08, count: 60, intervalMinutes: 15 });
-    if (bars.length < 30) {
+    const bars = bars15m === null || bars15m === undefined
+      ? this.marketDataEngine.generateSyntheticBars({ symbol, startPrice: symbol.includes("INR") ? 84.5 : 1.08, count: 60, intervalMinutes: 15 })
+      : bars15m;
+    if (!Array.isArray(bars) || bars.length < 30) {
       return { agentId: this.agentId, symbol, opportunity: null, reason: "INSUFFICIENT_BARS" };
+    }
+
+    const hasInvalidBar = bars.some(
+      (b) => !b || typeof b.close !== "number" || !Number.isFinite(b.close) || b.close <= 0
+    );
+    if (hasInvalidBar) {
+      return { agentId: this.agentId, symbol, opportunity: null, reason: "INVALID_BAR_DATA" };
     }
 
     const prices = bars.map((b) => b.close);
@@ -52,17 +61,22 @@ class ForexAgent {
 
     const idx = bars.length - 1;
     const currentPrice = prices[idx];
-    const currentAtr = atr[idx] || (currentPrice * 0.002);
-    const currentRsi = rsi[idx] || 50;
+    const currentEma20 = ema20[idx];
+    const currentAtr = Number.isFinite(atr[idx]) && atr[idx] > 0 ? atr[idx] : (currentPrice * 0.002);
+    const currentRsi = Number.isFinite(rsi[idx]) ? rsi[idx] : 50;
+
+    if (!Number.isFinite(currentPrice) || currentPrice <= 0 || !Number.isFinite(currentEma20) || currentEma20 <= 0) {
+      return { agentId: this.agentId, symbol, opportunity: null, reason: "INVALID_INDICATOR_STATE" };
+    }
 
     let side = null;
     let rationale = "";
 
     // Trend continuation in FX
-    if (currentPrice > ema20[idx] && currentRsi > 54 && currentRsi < 68) {
+    if (currentPrice > currentEma20 && currentRsi > 54 && currentRsi < 68) {
       side = "BUY";
       rationale = "Currency pair trending above 20 EMA with positive spread momentum.";
-    } else if (currentPrice < ema20[idx] && currentRsi < 46 && currentRsi > 32) {
+    } else if (currentPrice < currentEma20 && currentRsi < 46 && currentRsi > 32) {
       side = "SELL";
       rationale = "Downward currency trend below 20 EMA.";
     }
@@ -72,13 +86,20 @@ class ForexAgent {
     }
 
     const stopDistance = Number((currentAtr * 1.5).toFixed(4));
+    if (!Number.isFinite(stopDistance) || stopDistance <= 0) {
+      return { agentId: this.agentId, symbol, opportunity: null, reason: "INVALID_VOLATILITY_DISTANCE" };
+    }
     const stopLoss = side === "BUY" ? Number((currentPrice - stopDistance).toFixed(4)) : Number((currentPrice + stopDistance).toFixed(4));
     const targetDistance = Number((stopDistance * 2.0).toFixed(4));
     const takeProfit = side === "BUY" ? Number((currentPrice + targetDistance).toFixed(4)) : Number((currentPrice - targetDistance).toFixed(4));
+    if (stopLoss <= 0 || takeProfit <= 0) {
+      return { agentId: this.agentId, symbol, opportunity: null, reason: "INVALID_SL_TP_GEOMETRY" };
+    }
 
     return {
       agentId: this.agentId,
       agentName: this.agentName,
+      symbol,
       opportunity: {
         symbol,
         market: symbol.startsWith("NSE:") ? "india" : "international",
