@@ -2,6 +2,7 @@
  * 🦅 GARUDA OS — CTP-02.2 Indian Currency Derivatives (Forex) Market Data Connector
  * Strictly limited to permitted exchange-traded currency pairs (NSE:USDINR, NSE:EURINR, NSE:GBPINR, NSE:JPYINR)
  * Offshore retail FX pairs (EURUSD, GBPUSD, etc.) are physically BLOCKED under FEMA / RBI mandates.
+ * Strictly NO Yahoo Finance and NO silent synthetic fallback disguised as live data.
  */
 
 const { BaseMarketDataConnector } = require("./baseConnector");
@@ -18,9 +19,9 @@ class IndianCurrencyForexMarketDataConnector extends BaseMarketDataConnector {
         "NSE:GBPINR",
         "NSE:JPYINR"
       ],
-      sourceType: options.sourceType || "SYNTHETIC_FALLBACK"
+      sourceType: options.sourceType || "LIVE_DATA_UNAVAILABLE"
     });
-    this.status = "SYNTHETIC_FALLBACK_ACTIVE";
+    this.status = "LIVE_DATA_UNAVAILABLE";
   }
 
   isOffshoreForexBlocked(symbol) {
@@ -38,6 +39,8 @@ class IndianCurrencyForexMarketDataConnector extends BaseMarketDataConnector {
       return {
         symbol,
         timeframe,
+        bars: [],
+        count: 0,
         status: "BLOCKED",
         reason: "FEMA_REGULATORY_PROHIBITION",
         legalNotice: "RBI Master Direction strictly limits currency derivatives to authorized domestic exchange-traded contracts (USDINR, EURINR, GBPINR, JPYINR). Offshore retail CFDs are strictly illegal."
@@ -48,23 +51,45 @@ class IndianCurrencyForexMarketDataConnector extends BaseMarketDataConnector {
       throw new Error(`UNAUTHORIZED_CURRENCY_DERIVATIVE: ${symbol} is not permitted under domestic exchange rules.`);
     }
 
-    this.sourceType = "SYNTHETIC_FALLBACK";
-    this.status = "SYNTHETIC_FALLBACK_ACTIVE";
-    const bars = this._generateSyntheticCurrencyBars(symbol, timeframe, options);
-    this.lastSuccessfulSync = new Date().toISOString();
-    this.candleCache.set(`${symbol}:${timeframe}`, bars);
+    if (options.allowSynthetic === true) {
+      this.sourceType = "SYNTHETIC_FALLBACK";
+      this.status = "SYNTHETIC_FALLBACK_ACTIVE";
+      const bars = this._generateSyntheticCurrencyBars(symbol, timeframe, options);
+      this.lastSuccessfulSync = new Date().toISOString();
+      this.candleCache.set(`${symbol}:${timeframe}`, bars);
+
+      return {
+        symbol,
+        timeframe,
+        bars,
+        count: bars.length,
+        provenanceHash: this.computeProvenanceHash(bars),
+        sourceType: "SYNTHETIC_FALLBACK",
+        dataSource: "SYNTHETIC_FALLBACK",
+        isLive: false,
+        isSynthetic: true,
+        regulatoryCompliance: "FEMA_RBI_COMPLIANT_NSE_ETCD",
+        status: "SYNTHETIC_FALLBACK",
+        governanceNotice: "EXPLICIT_SYNTHETIC_FIXTURE_ENABLED"
+      };
+    }
+
+    this.sourceType = "LIVE_DATA_UNAVAILABLE";
+    this.status = "LIVE_DATA_UNAVAILABLE";
 
     return {
       symbol,
       timeframe,
-      bars,
-      count: bars.length,
-      provenanceHash: this.computeProvenanceHash(bars),
-      sourceType: "SYNTHETIC_FALLBACK",
+      bars: [],
+      count: 0,
+      provenanceHash: null,
+      sourceType: "LIVE_DATA_UNAVAILABLE",
+      dataSource: "FOREX_OFFICIAL_FEED_NOT_CONFIGURED",
       isLive: false,
-      isSynthetic: true,
+      isSynthetic: false,
       regulatoryCompliance: "FEMA_RBI_COMPLIANT_NSE_ETCD",
-      status: "SYNTHETIC_FALLBACK"
+      status: "LIVE_DATA_UNAVAILABLE",
+      governanceNotice: "NO_OFFICIAL_LICENSED_FX_CANDLE_FEED_CONFIGURED_NO_YAHOO_NO_SILENT_SYNTHETIC"
     };
   }
 
@@ -74,7 +99,8 @@ class IndianCurrencyForexMarketDataConnector extends BaseMarketDataConnector {
     else if (symbol.includes("GBPINR")) baseRate = 108.50;
     else if (symbol.includes("JPYINR")) baseRate = 56.40;
 
-    const count = options.limit || 30;
+    const requestedCount = Number(options.count ?? options.limit ?? 30);
+    const count = Number.isFinite(requestedCount) && requestedCount > 0 ? Math.min(500, Math.floor(requestedCount)) : 30;
     const intervalMinutes = timeframe === "1H" ? 60 : 15;
     const baseTime = new Date("2026-11-20T09:00:00.000Z").getTime();
 

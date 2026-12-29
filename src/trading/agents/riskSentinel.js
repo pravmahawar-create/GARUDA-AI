@@ -176,31 +176,42 @@ class RiskSentinel {
       );
     }
 
-    // 2. Data Integrity & Price Sanity Check
-    if (!entryPrice || typeof entryPrice !== "number" || isNaN(entryPrice) || entryPrice <= 0) {
+    // 2. Data Integrity, Symbol & Price Sanity Check
+    if (typeof symbol !== "string" || symbol.trim().length === 0) {
+      return this.reject(decisionId, agentId, String(symbol || ""), side, "INVALID_SYMBOL_REJECTED: Symbol must be a non-empty string.");
+    }
+
+    if (typeof entryPrice !== "number" || !Number.isFinite(entryPrice) || entryPrice <= 0) {
       return this.reject(decisionId, agentId, symbol, side, `ABNORMAL_PRICE_REJECTED: Entry price '${entryPrice}' is invalid or non-positive.`);
     }
 
-    if (!quantity || typeof quantity !== "number" || isNaN(quantity) || quantity <= 0) {
+    if (typeof quantity !== "number" || !Number.isFinite(quantity) || quantity <= 0) {
       return this.reject(decisionId, agentId, symbol, side, `INVALID_QUANTITY_REJECTED: Quantity '${quantity}' must be a positive finite number.`);
     }
 
     // 3. Stale Data Rejection Check
-    if (dataTimestamp) {
+    if (dataTimestamp !== null && dataTimestamp !== undefined) {
       const barTime = new Date(dataTimestamp).getTime();
       const now = Date.now();
-      if (!isNaN(barTime)) {
-        const ageMinutes = (now - barTime) / (60 * 1000);
-        // Only enforce stale check if timestamp is in the past during live hours
-        if (ageMinutes > this.policy.maxStaleDataMinutes * 24 && !process.env.ALLOW_HISTORICAL_SIMULATION) {
-          return this.reject(
-            decisionId,
-            agentId,
-            symbol,
-            side,
-            `STALE_DATA_REJECTED: Market data timestamp is ${Math.round(ageMinutes)}m old (threshold: ${this.policy.maxStaleDataMinutes}m).`
-          );
-        }
+      if (!Number.isFinite(barTime)) {
+        return this.reject(
+          decisionId,
+          agentId,
+          symbol,
+          side,
+          `INVALID_DATA_TIMESTAMP: Market data timestamp '${dataTimestamp}' is unparseable.`
+        );
+      }
+      const ageMinutes = (now - barTime) / (60 * 1000);
+      // Only enforce stale check if timestamp is in the past during live hours
+      if (ageMinutes > this.policy.maxStaleDataMinutes * 24 && !process.env.ALLOW_HISTORICAL_SIMULATION) {
+        return this.reject(
+          decisionId,
+          agentId,
+          symbol,
+          side,
+          `STALE_DATA_REJECTED: Market data timestamp is ${Math.round(ageMinutes)}m old (threshold: ${this.policy.maxStaleDataMinutes}m).`
+        );
       }
     }
 
@@ -218,12 +229,12 @@ class RiskSentinel {
 
     // 5. Stop-Loss & Take-Profit Rigorous Validation
     const hasStopLoss = stopLoss !== null && stopLoss !== undefined;
-    if (hasStopLoss && (typeof stopLoss !== "number" || isNaN(stopLoss) || stopLoss <= 0)) {
+    if (hasStopLoss && (typeof stopLoss !== "number" || !Number.isFinite(stopLoss) || stopLoss <= 0)) {
       return this.reject(decisionId, agentId, symbol, side, "MISSING_OR_INVALID_STOP_LOSS: Every order must specify a strictly positive stopLoss.");
     }
 
     const hasTakeProfit = takeProfit !== null && takeProfit !== undefined;
-    if (hasTakeProfit && (typeof takeProfit !== "number" || isNaN(takeProfit) || takeProfit <= 0)) {
+    if (hasTakeProfit && (typeof takeProfit !== "number" || !Number.isFinite(takeProfit) || takeProfit <= 0)) {
       return this.reject(decisionId, agentId, symbol, side, "MISSING_OR_INVALID_TAKE_PROFIT: Every order must specify a strictly positive takeProfit.");
     }
 

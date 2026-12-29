@@ -88,7 +88,13 @@ class CryptoAgent {
     };
   }
 
-  analyzeMarket({ symbol = "BINANCE:BTCUSDT", bars15m = null, instrumentType = "SPOT" } = {}) {
+  _roundPrice(value, referencePrice = value) {
+    const ref = Math.abs(Number(referencePrice) || 0);
+    const decimals = ref >= 100 ? 2 : ref >= 1 ? 4 : ref >= 0.01 ? 6 : 8;
+    return Number((Number.isFinite(value) ? value : 0).toFixed(decimals));
+  }
+
+  analyzeMarket({ symbol = "BINANCE:BTCUSDT", bars15m = null, instrumentType = "SPOT", timeframe = "15m" } = {}) {
     if (!this.supportedSymbols.includes(symbol)) {
       return { agentId: this.agentId, symbol, opportunity: null, reason: "UNSUPPORTED_CRYPTO_ASSET" };
     }
@@ -108,23 +114,47 @@ class CryptoAgent {
       return { agentId: this.agentId, symbol, opportunity: null, status: "UNAVAILABLE", reason: "INSUFFICIENT_BARS" };
     }
 
+    const hasInvalidBar = bars.some((b) => {
+      if (!b || typeof b.close !== "number" || !Number.isFinite(b.close) || b.close <= 0) return true;
+      if (b.open !== undefined && (typeof b.open !== "number" || !Number.isFinite(b.open) || b.open <= 0)) return true;
+      if (b.high !== undefined && (typeof b.high !== "number" || !Number.isFinite(b.high) || b.high <= 0)) return true;
+      if (b.low !== undefined && (typeof b.low !== "number" || !Number.isFinite(b.low) || b.low <= 0)) return true;
+      if (typeof b.high === "number" && typeof b.low === "number" && b.high < b.low) return true;
+      return false;
+    });
+    if (hasInvalidBar) {
+      return { agentId: this.agentId, symbol, opportunity: null, status: "UNAVAILABLE", reason: "INVALID_BAR_DATA" };
+    }
+
     const prices = bars.map((b) => b.close);
     const bands = this.marketDataEngine.calculateBollingerBands(prices, 20, 2);
     const rsi = this.marketDataEngine.calculateRSI(prices, 14);
     const atr = this.marketDataEngine.calculateATR(bars, 14);
+    const ema20 = this.marketDataEngine.calculateEMA(prices, 20);
+    const ema50 = this.marketDataEngine.calculateEMA(prices, 50);
+    const volumeMA = this.marketDataEngine.calculateVolumeMA(bars, 20);
 
     const idx = bars.length - 1;
+    const currentBar = bars[idx];
+    const prevBar = bars[idx - 1];
     const currentPrice = prices[idx];
-    const currentBand = bands[idx] || { upper: currentPrice * 1.02, lower: currentPrice * 0.98, bandwidth: 0.04 };
-    const currentRsi = rsi[idx] || 50;
+    const currentBand = bands[idx] || null;
+    const currentRsi = rsi[idx] !== null && rsi[idx] !== undefined ? rsi[idx] : 50;
     const currentAtr = atr[idx] || (currentPrice * 0.015);
+    const currentEma20 = ema20[idx];
+    const currentEma50 = ema50[idx];
+    const prevEma50 = idx >= 5 ? ema50[idx - 5] : null;
+    const avgVol = volumeMA[idx] || currentBar.volume || 1;
+    const volumeRatio = avgVol > 0 ? (currentBar.volume || 0) / avgVol : 1;
+    const atrPct = currentPrice > 0 ? currentAtr / currentPrice : 0;
 
     // 1. Classify Market Regime
     const regimeAssessment = this.marketRegimeClassifier.classifyRegime(bars);
-    const { regime, riskAdjustmentFactor, confidence } = regimeAssessment;
+    const { regime, riskAdjustmentFactor, confidence, metrics = {} } = regimeAssessment;
+    const adx = Number(metrics.adx || 0);
 
-    // 2. High-Volatility / Extreme Volatility Filter
-    if (regime === "HIGH_VOLATILITY_UNCERTAIN" && riskAdjustmentFactor === 0.0) {
+    // 2. Capital Preservation Regime Gates (Stand aside in shocks and choppy sideways)
+    if (regime === "HIGH_VOLATILITY_UNCERTAIN") {
       return {
         agentId: this.agentId,
         symbol,
@@ -135,42 +165,90 @@ class CryptoAgent {
       };
     }
 
+    if (regime === "SIDEWAYS") {
+      return {
+        agentId: this.agentId,
+        symbol,
+        opportunity: null,
+        regime,
+        reason: "STAND_ASIDE_SIDEWAYS_CHOP",
+        regimeAssessment
+      };
+    }
+
+    // 3. Trend, Volatility, and Volume Quality Gates
+    if (bars.length < 55 || !currentEma20 || !currentEma50 || !prevEma50 || !currentBand) {
+      return {
+        agentId: this.agentId,
+        symbol,
+        opportunity: null,
+        regime,
+        reason: "INSUFFICIENT_BARS_FOR_TREND_FILTER",
+        regimeAssessment
+      };
+    }
+
+    if (adx < 25) {
+      return {
+        agentId: this.agentId,
+        symbol,
+        opportunity: null,
+        regime,
+        reason: "WEAK_TREND_ADX_BELOW_25",
+        regimeAssessment
+      };
+    }
+
+    if (atrPct < 0.005 || atrPct > 0.035) {
+      return {
+        agentId: this.agentId,
+        symbol,
+        opportunity: null,
+        regime,
+        reason: atrPct < 0.005 ? "LOW_VOLATILITY_FEE_DRAG_RISK" : "EXTREME_ATR_PERCENT_STAND_ASIDE",
+        regimeAssessment
+      };
+    }
+
+    if (volumeRatio < 1.0) {
+      return {
+        agentId: this.agentId,
+        symbol,
+        opportunity: null,
+        regime,
+        reason: "INSUFFICIENT_VOLUME_CONFIRMATION",
+        regimeAssessment
+      };
+    }
+
     let side = null;
     let rationale = "";
     let confidenceScore = confidence || 75;
 
-    // 3. Multi-Regime Decision Matrix
+    // 4. Disciplined Trend-Pullback Decision Matrix (avoid chasing overextended outer-band moves)
     if (regime === "BULLISH") {
-      if (currentBand && currentPrice > currentBand.middle && currentRsi >= 50) {
+      const ema50Rising = currentEma50 > prevEma50;
+      const rsiHealthy = currentRsi >= 48 && currentRsi <= 62;
+      const pulledBackToEma20 = currentBar.low <= currentEma20 + currentAtr * 0.35 && currentPrice > currentEma20;
+      const reversalConfirm = currentBar.close > prevBar.close;
+      const notOverextended = currentPrice < currentBand.upper;
+
+      if (ema50Rising && rsiHealthy && pulledBackToEma20 && reversalConfirm && notOverextended) {
         side = "BUY";
-        rationale = "CRYPTO_BULLISH_EXPANSION: Upward volatility continuation above 20-EMA with strong RSI momentum.";
-        confidenceScore = Math.max(confidenceScore, 82);
+        rationale = "CRYPTO_BULLISH_PULLBACK: Confirmed EMA20 pullback in rising ADX>=25 uptrend with healthy RSI and volume.";
+        confidenceScore = Math.max(confidenceScore, 80);
       }
     } else if (regime === "BEARISH") {
-      if (currentBand && currentPrice < currentBand.middle && currentRsi <= 50) {
+      const ema50Falling = currentEma50 < prevEma50;
+      const rsiHealthy = currentRsi >= 38 && currentRsi <= 52;
+      const pulledBackToEma20 = currentBar.high >= currentEma20 - currentAtr * 0.35 && currentPrice < currentEma20;
+      const reversalConfirm = currentBar.close < prevBar.close;
+      const notOverextended = currentPrice > currentBand.lower;
+
+      if (ema50Falling && rsiHealthy && pulledBackToEma20 && reversalConfirm && notOverextended) {
         side = "SELL";
-        rationale = "CRYPTO_BEARISH_BREAKDOWN: Downward volatility continuation below 20-EMA with negative momentum.";
-        confidenceScore = Math.max(confidenceScore, 82);
-      }
-    } else if (regime === "SIDEWAYS") {
-      // Mean Reversion from outer Bollinger Bands
-      if (currentPrice <= currentBand.lower && currentRsi <= 35) {
-        side = "BUY";
-        rationale = "CRYPTO_MEAN_REVERSION_LONG: Oversold test of lower Bollinger band in range-bound market.";
-        confidenceScore = Math.max(confidenceScore, 76);
-      } else if (currentPrice >= currentBand.upper && currentRsi >= 65) {
-        side = "SELL";
-        rationale = "CRYPTO_MEAN_REVERSION_SHORT: Overbought test of upper Bollinger band in range-bound market.";
-        confidenceScore = Math.max(confidenceScore, 76);
-      }
-    } else if (regime === "HIGH_VOLATILITY_UNCERTAIN" && riskAdjustmentFactor > 0.0) {
-      // Reduced-size breakout
-      if (currentPrice > currentBand.upper && currentRsi > 60) {
-        side = "BUY";
-        rationale = "CRYPTO_VOLATILITY_SURGE_LONG: Volatility expansion breakout (50% risk scaled).";
-      } else if (currentPrice < currentBand.lower && currentRsi < 40) {
-        side = "SELL";
-        rationale = "CRYPTO_VOLATILITY_SURGE_SHORT: Volatility expansion breakdown (50% risk scaled).";
+        rationale = "CRYPTO_BEARISH_PULLBACK: Confirmed EMA20 rally rejection in falling ADX>=25 downtrend with healthy RSI and volume.";
+        confidenceScore = Math.max(confidenceScore, 80);
       }
     }
 
@@ -180,20 +258,32 @@ class CryptoAgent {
         symbol,
         opportunity: null,
         regime,
-        reason: "NO_VOLATILITY_TRIGGER",
+        reason: "NO_TREND_PULLBACK_TRIGGER",
         regimeAssessment
       };
     }
 
-    const stopDistance = Number((currentAtr * 1.8).toFixed(2));
+    const stopDistance = this._roundPrice(currentAtr * 2.0, currentPrice);
     const stopLoss = side === "BUY"
-      ? Number((currentPrice - stopDistance).toFixed(2))
-      : Number((currentPrice + stopDistance).toFixed(2));
+      ? this._roundPrice(currentPrice - stopDistance, currentPrice)
+      : this._roundPrice(currentPrice + stopDistance, currentPrice);
 
-    const targetDistance = Number((stopDistance * 2.2).toFixed(2));
+    const riskRewardRatio = 2.0;
+    const targetDistance = this._roundPrice(stopDistance * riskRewardRatio, currentPrice);
     const takeProfit = side === "BUY"
-      ? Number((currentPrice + targetDistance).toFixed(2))
-      : Number((currentPrice - targetDistance).toFixed(2));
+      ? this._roundPrice(currentPrice + targetDistance, currentPrice)
+      : this._roundPrice(currentPrice - targetDistance, currentPrice);
+
+    if (!Number.isFinite(stopDistance) || stopDistance <= 0 || stopLoss <= 0 || takeProfit <= 0) {
+      return {
+        agentId: this.agentId,
+        symbol,
+        opportunity: null,
+        regime,
+        reason: "INVALID_STOP_OR_TARGET_GEOMETRY",
+        regimeAssessment
+      };
+    }
 
     const baseQuantity = Number((2500 / currentPrice).toFixed(4));
     const suggestedQuantity = Number((baseQuantity * (riskAdjustmentFactor || 1.0)).toFixed(4));
@@ -214,13 +304,13 @@ class CryptoAgent {
         entryPrice: currentPrice,
         stopLoss,
         takeProfit,
-        riskRewardRatio: 2.2,
+        riskRewardRatio,
         confidenceScore,
-        timeframe: "15m",
+        timeframe,
         fundingRateEstimate: "0.01% / 8h",
         rationale,
         suggestedQuantity,
-        timestamp: bars[idx].timestamp
+        timestamp: currentBar.timestamp
       }
     };
   }

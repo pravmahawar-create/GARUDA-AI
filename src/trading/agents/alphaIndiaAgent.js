@@ -35,9 +35,18 @@ class AlphaIndiaAgent {
       return { agentId: this.agentId, symbol, opportunity: null, reason: "UNSUPPORTED_SYMBOL_FOR_ALPHA_INDIA" };
     }
 
-    const bars = bars15m || this.marketDataEngine.generateSyntheticBars({ symbol, count: 60, intervalMinutes: 15 });
-    if (bars.length < 35) {
+    const bars = bars15m === null || bars15m === undefined
+      ? this.marketDataEngine.generateSyntheticBars({ symbol, count: 60, intervalMinutes: 15 })
+      : bars15m;
+    if (!Array.isArray(bars) || bars.length < 35) {
       return { agentId: this.agentId, symbol, opportunity: null, reason: "INSUFFICIENT_DATA" };
+    }
+
+    const hasInvalidBar = bars.some(
+      (b) => !b || typeof b.close !== "number" || !Number.isFinite(b.close) || b.close <= 0
+    );
+    if (hasInvalidBar) {
+      return { agentId: this.agentId, symbol, opportunity: null, reason: "INVALID_BAR_DATA" };
     }
 
     const prices = bars.map((b) => b.close);

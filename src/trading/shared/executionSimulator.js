@@ -42,9 +42,20 @@ class ExecutionSimulator {
    */
   calculateTransactionCosts({ symbol, side, quantity, price, market = "india" }) {
     const tradeValue = quantity * price;
+    const symUpper = String(symbol || "").toUpperCase();
+    const mktLower = String(market || "").toLowerCase();
+    const isIndianInstrument = mktLower === "india" ||
+      symUpper.startsWith("NSE:") ||
+      symUpper.startsWith("BSE:") ||
+      symUpper.endsWith("INR");
+    const isCryptoInstrument = mktLower === "crypto" ||
+      symUpper.startsWith("BINANCE:") ||
+      symUpper.includes("BTC") ||
+      symUpper.includes("ETH") ||
+      symUpper.includes("USDT");
 
-    if (market === "india") {
-      // Indian Domestic Equity / Derivative Cost Model
+    if (isIndianInstrument) {
+      // Indian Domestic Equity / Derivative / Currency Cost Model
       const brokerage = Math.min(20, Number((tradeValue * 0.0003).toFixed(2))); // ₹20 flat or 0.03%
       const stt = side === "SELL" ? Number((tradeValue * 0.001).toFixed(2)) : 0; // 0.1% STT on sell side
       const exchangeTurnover = Number((tradeValue * 0.0000325).toFixed(2)); // NSE turnover charge
@@ -65,7 +76,7 @@ class ExecutionSimulator {
         totalCost,
         costBasisPoints: Number(((totalCost / tradeValue) * 10000).toFixed(2))
       };
-    } else if (symbol.includes("BTC") || symbol.includes("ETH") || symbol.includes("USDT")) {
+    } else if (isCryptoInstrument) {
       // Crypto Exchange Tiered Fee Model (Standard 2-decimal cent/paise monetary precision)
       const takerFee = Number((tradeValue * 0.00075).toFixed(2)); // 0.075% taker fee rounded to 2 decimals
       return {
@@ -78,8 +89,9 @@ class ExecutionSimulator {
     } else {
       // Global Equities / Interbank Forex
       const fee = Math.max(1.0, Number((quantity * 0.005).toFixed(2)));
+      const currency = symUpper.endsWith("EUR") ? "EUR" : symUpper.endsWith("GBP") ? "GBP" : "USD";
       return {
-        currency: "USD",
+        currency,
         tradeValue: Number(tradeValue.toFixed(2)),
         brokerage: fee,
         totalCost: fee,

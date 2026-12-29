@@ -190,10 +190,37 @@ class BinancePublicSpotAdapter extends BaseProviderAdapter {
   async fetchCandles(symbol, interval = "15m", options = {}) {
     this.checkRateLimit();
     const rawSym = symbol.replace("BINANCE:", "").replace("/", "").trim().toUpperCase();
-    const limit = options.limit || 50;
+    const limit = Math.min(500, Math.max(1, Number(options.limit) || 50));
 
     return new Promise((resolve) => {
       const url = `${this.baseUrl}/api/v3/klines?symbol=${rawSym}&interval=${interval}&limit=${limit}`;
+      let settled = false;
+      const done = (payload) => {
+        if (settled) return;
+        settled = true;
+        resolve(payload);
+      };
+      const fallbackOrUnavailable = (errorReason) => {
+        if (options.allowSynthetic === true) {
+          done(this._generateDeterministicBars(symbol, interval, limit));
+          return;
+        }
+        done({
+          provider: this.providerId,
+          symbol,
+          interval,
+          candles: [],
+          provenanceHash: null,
+          sourceType: "LIVE_DATA_UNAVAILABLE",
+          dataSource: "LIVE_DATA_UNAVAILABLE",
+          status: "LIVE_DATA_UNAVAILABLE",
+          isLive: false,
+          isSynthetic: false,
+          error: errorReason || "BINANCE_PUBLIC_UNAVAILABLE",
+          warning: "LIVE_DATA_UNAVAILABLE_NO_SILENT_SYNTHETIC_FALLBACK"
+        });
+      };
+
       const req = https.get(url, { timeout: 5000 }, (res) => {
         let buf = "";
         res.on("data", (chunk) => (buf += chunk));
@@ -201,6 +228,10 @@ class BinancePublicSpotAdapter extends BaseProviderAdapter {
           if (res.statusCode === 200) {
             try {
               const raw = JSON.parse(buf);
+              if (!Array.isArray(raw)) {
+                fallbackOrUnavailable("BINANCE_NON_ARRAY_RESPONSE");
+                return;
+              }
               const candles = raw.map((k) => this.normalizeCandle({
                 timestamp: k[0],
                 open: k[1],
@@ -209,25 +240,32 @@ class BinancePublicSpotAdapter extends BaseProviderAdapter {
                 close: k[4],
                 volume: k[5]
               }));
-              resolve({
+              done({
                 provider: this.providerId,
                 symbol,
                 interval,
                 candles,
                 provenanceHash: crypto.createHash("sha256").update(JSON.stringify(candles)).digest("hex"),
-                sourceType: "LIVE_REST_NORMALIZED"
+                sourceType: "LIVE_REST_NORMALIZED",
+                dataSource: "BINANCE_PUBLIC",
+                isLive: true,
+                isSynthetic: false
               });
               return;
             } catch (e) {
-              // fallback below
+              fallbackOrUnavailable(`BINANCE_PARSE_ERROR: ${e.message}`);
+              return;
             }
           }
-          // Fallback to validated deterministic bars
-          resolve(this._generateDeterministicBars(symbol, interval, limit));
+          fallbackOrUnavailable(`BINANCE_HTTP_${res.statusCode}`);
         });
       });
-      req.on("error", () => {
-        resolve(this._generateDeterministicBars(symbol, interval, limit));
+      req.on("timeout", () => {
+        req.destroy();
+        fallbackOrUnavailable("BINANCE_FEED_TIMEOUT");
+      });
+      req.on("error", (err) => {
+        fallbackOrUnavailable(err && err.message ? err.message : "BINANCE_NETWORK_ERROR");
       });
     });
   }

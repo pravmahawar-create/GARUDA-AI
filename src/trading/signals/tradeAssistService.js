@@ -35,9 +35,9 @@ class TradeAssistService {
     this.manualConfirmations = new Map(); // signalId -> confirmationRecord
     this.auditLog = [];
 
-    // Broker Integration Status configuration
+    // Broker Integration Status configuration (AQ-004: permanently locked to UNAVAILABLE)
     this.brokerIntegration = {
-      status: process.env.ENABLE_LIVE_BROKER === "true" ? "AVAILABLE" : "UNAVAILABLE",
+      status: "UNAVAILABLE",
       reason: "AQ004_SOVEREIGN_GOVERNANCE: Live broker connection permanently disabled. Paper trading and Trade Assist authorized.",
       providerName: "GARUDA Trade-Assist Desk",
       supportedModes: ["MODE_B_TRADE_ASSIST", "MODE_A_PAPER_EXECUTION"]
@@ -86,6 +86,69 @@ class TradeAssistService {
   }
 
   /**
+   * Resolves display currency symbol, fee label, time-exit default, and venue hint
+   * from estimatedCosts.currency, instrument prefix, and market.
+   */
+  resolveCurrencyMeta({ instrument = "", market = "india", estimatedCosts = null } = {}) {
+    const sym = String(instrument || "").toUpperCase();
+    const mkt = String(market || "").toLowerCase();
+    let currency = String(estimatedCosts?.currency || "").trim().toUpperCase();
+
+    if (!currency) {
+      if (sym.startsWith("BINANCE:") || sym.endsWith("USDT") || mkt === "crypto") {
+        currency = "USDT";
+      } else if (sym.endsWith("EUR")) {
+        currency = "EUR";
+      } else if (sym.endsWith("GBP")) {
+        currency = "GBP";
+      } else if (sym.endsWith("INR") || sym.startsWith("NSE:") || sym.startsWith("BSE:") || mkt === "india") {
+        currency = "INR";
+      } else if (sym.startsWith("NASDAQ:") || sym.startsWith("CME:") || sym.startsWith("NYSE:") || sym === "FX:EURUSD" || mkt === "international") {
+        currency = "USD";
+      } else {
+        currency = "USD";
+      }
+    }
+
+    const symbolMap = {
+      INR: "₹",
+      USDT: "$",
+      USD: "$",
+      EUR: "€",
+      GBP: "£"
+    };
+    const costLabelMap = {
+      INR: "Brokerage, STT, GST",
+      USDT: "Crypto Exchange Taker Fee",
+      USD: "Brokerage / Exchange Fee",
+      EUR: "Brokerage / Spread Fee",
+      GBP: "Brokerage / Spread Fee"
+    };
+    const venueMap = {
+      INR: mkt === "forex" ? "NSE Currency Desk / Authorized Broker" : "Zerodha / Groww / Angel One",
+      USDT: "Binance / Delta Exchange",
+      USD: "Authorized International Broker / Exchange",
+      EUR: "Authorized International Broker / Exchange",
+      GBP: "Authorized International Broker / Exchange"
+    };
+
+    return {
+      currency,
+      currencySymbol: symbolMap[currency] || `${currency} `,
+      currencyTag: currency === "USDT" ? " USDT" : "",
+      costLabel: costLabelMap[currency] || "Estimated Trading Fee",
+      venueHint: venueMap[currency] || "Authorized Trading Platform",
+      defaultTimeExit: currency === "USDT"
+        ? "24x7 market — Exit on SL, Target, or signal expiry"
+        : mkt === "forex"
+          ? "Exit within active currency session or at signal expiry"
+          : currency === "INR"
+            ? "Close before 15:15 IST regardless of target"
+            : "Exit before regular session close or at signal expiry"
+    };
+  }
+
+  /**
    * Generates a Universal Trade Signal Contract obeying all 23 properties.
    */
   createSignalContract({
@@ -112,8 +175,8 @@ class TradeAssistService {
     rationale = "Regime aligned with momentum continuation",
     dataTimestamp = null,
     dataSource = "LIVE_OR_VALIDATED_HISTORICAL_FEED",
-    expectedHoldingPeriod = "2 to 6 hours (Intraday)",
-    timeExitInstruction = "Close before 15:15 IST regardless of target",
+    expectedHoldingPeriod = null,
+    timeExitInstruction = null,
     validityMinutes = 60,
     invalidationCriteria = null
   }) {
@@ -139,6 +202,9 @@ class TradeAssistService {
       market
     });
 
+    const currencyMeta = this.resolveCurrencyMeta({ instrument: symbol, market, estimatedCosts: costs });
+    const fmtPrice = (val) => `${currencyMeta.currencySymbol}${val}${currencyMeta.currencyTag}`;
+
     const netReward = Number(((t1Distance * suggestedQuantity) - costs.totalCost * 2).toFixed(2));
     const netRiskRewardRatio = maxRupeeRisk > 0 ? Number((netReward / maxRupeeRisk).toFixed(2)) : 0;
 
@@ -153,10 +219,17 @@ class TradeAssistService {
     else if (netRiskRewardRatio >= 1.5) confidenceScore += 10;
     confidenceScore = Math.min(95, confidenceScore);
 
+    const resolvedHoldingPeriod = expectedHoldingPeriod || (
+      market === "international" || timeframe === "4h-1d"
+        ? "2 to 5 days (Positional Swing)"
+        : "2 to 6 hours (Intraday)"
+    );
+    const resolvedTimeExit = timeExitInstruction || currencyMeta.defaultTimeExit;
+
     const calculatedInvalidation = invalidationCriteria || (
       direction === "LONG"
-        ? `Signal invalidated if 15M bar closes below ₹${stopLoss} or market shifts to HIGH_VOLATILITY`
-        : `Signal invalidated if 15M bar closes above ₹${stopLoss} or market shifts to HIGH_VOLATILITY`
+        ? `Signal invalidated if ${timeframe.toUpperCase()} bar closes below ${fmtPrice(stopLoss)} or market shifts to HIGH_VOLATILITY`
+        : `Signal invalidated if ${timeframe.toUpperCase()} bar closes above ${fmtPrice(stopLoss)} or market shifts to HIGH_VOLATILITY`
     );
 
     const signal = {
@@ -166,6 +239,9 @@ class TradeAssistService {
       instrument: symbol,
       exchange,
       assetClass,
+      market,
+      currency: currencyMeta.currency,
+      currencySymbol: currencyMeta.currencySymbol,
 
       // 2. Regime & Direction
       regime,
@@ -191,7 +267,7 @@ class TradeAssistService {
 
       // 5. Exits & Targets
       stopLoss,
-      stopLossReason: `Risk control level based on 1.5x ATR below swing structure (${riskPerUnit} pts)`,
+      stopLossReason: `Risk control level based on 1.5x ATR below swing structure (${Number(riskPerUnit.toFixed(4))} pts)`,
       target1,
       target2: calculatedTarget2,
       trailingStopDistance,
@@ -208,8 +284,8 @@ class TradeAssistService {
       estimatedNetRiskReward: netRiskRewardRatio,
 
       // 8. Time Horizons
-      expectedHoldingPeriod,
-      timeExitInstruction,
+      expectedHoldingPeriod: resolvedHoldingPeriod,
+      timeExitInstruction: resolvedTimeExit,
       invalidationCriteria: calculatedInvalidation,
 
       // 9. Confidence
@@ -303,6 +379,12 @@ class TradeAssistService {
   formatTradeAlert(signal) {
     const isLong = signal.direction === "LONG";
     const icon = isLong ? "🟢" : "🔴";
+    const meta = this.resolveCurrencyMeta({
+      instrument: signal.instrument,
+      market: signal.market,
+      estimatedCosts: signal.estimatedCosts
+    });
+    const fmt = (val) => `${meta.currencySymbol}${val}${meta.currencyTag}`;
 
     return `
 =====================================================
@@ -312,22 +394,23 @@ class TradeAssistService {
 Instrument:   ${signal.instrument}
 Exchange:     ${signal.exchange}
 Asset Class:  ${signal.assetClass}
+Currency:     ${meta.currency}
 Direction:    ${icon} ${signal.direction} (${signal.action})
-Timeframe:    ${signal.timeframe.toUpperCase()}
+Timeframe:    ${String(signal.timeframe || "15m").toUpperCase()}
 Market Regime:${signal.regime}
 
-ENTRY RANGE:  ₹${signal.entryRange.min} – ₹${signal.entryRange.max} (Ref: ₹${signal.entryPrice})
+ENTRY RANGE:  ${fmt(signal.entryRange.min)} – ${fmt(signal.entryRange.max)} (Ref: ${fmt(signal.entryPrice)})
 TRIGGER:      ${signal.entryTrigger}
 CONFIRMATION: ${signal.confirmationCondition}
 
-STOP LOSS:    ₹${signal.stopLoss}
-TARGET 1:     ₹${signal.target1} (Book 50%, Trail SL to Breakeven)
-TARGET 2:     ₹${signal.target2} (Full Exit)
+STOP LOSS:    ${fmt(signal.stopLoss)}
+TARGET 1:     ${fmt(signal.target1)} (Book 50%, Trail SL to Breakeven)
+TARGET 2:     ${fmt(signal.target2)} (Full Exit)
 ${signal.trailingStopDistance ? `TRAILING SL:  ${signal.trailingStopDistance} pts trailing distance\n` : ""}
 SUGGESTED QTY:  ${signal.suggestedQuantity} units
-REQUIRED MARGIN:₹${signal.requiredMargin}
-MAXIMUM RISK:   ₹${signal.maxRupeeRisk} (${signal.riskPctOfEquity}% of Capital)
-ESTIMATED COSTS:₹${signal.estimatedCosts?.totalCost || 0} (Brokerage, STT, GST)
+REQUIRED MARGIN:${fmt(signal.requiredMargin)}
+MAXIMUM RISK:   ${fmt(signal.maxRupeeRisk)} (${signal.riskPctOfEquity}% of Capital)
+ESTIMATED COSTS:${fmt(signal.estimatedCosts?.totalCost || 0)} (${meta.costLabel})
 NET RISK/REWARD:1:${signal.estimatedNetRiskReward}
 
 HOLDING PERIOD: ${signal.expectedHoldingPeriod}
@@ -343,7 +426,7 @@ ACTION:         MANUAL ORDER REQUIRED
 BROKER GATEWAY: ${signal.integrationStatus} (${signal.integrationReason})
 EXECUTION STATE:${signal.executionStatus} (${signal.manualConfirmationStatus})
 -----------------------------------------------------
-*Place order manually via your Zerodha / Groww / Angel One / Binance app.*
+*Place order manually via your ${meta.venueHint} app.*
 =====================================================`.trim();
   }
 
@@ -398,31 +481,57 @@ EXECUTION STATE:${signal.executionStatus} (${signal.manualConfirmationStatus})
     for (const [id, signal] of this.signals.entries()) {
       if (signal.lifecycleState !== "ACTIVE" && signal.lifecycleState !== "TRIGGERED" && signal.lifecycleState !== "GENERATED") continue;
 
+      const meta = this.resolveCurrencyMeta({
+        instrument: signal.instrument,
+        market: signal.market,
+        estimatedCosts: signal.estimatedCosts
+      });
+
       // 1. Check Expiry
       const expiryTime = new Date(signal.expiryTimestamp).getTime();
-      if (now > expiryTime) {
+      if (Number.isFinite(expiryTime) && now > expiryTime) {
         signal.lifecycleState = "EXPIRED";
         signal.executionStatus = signal.executionStatus === "NOT_EXECUTED" ? "EXPIRED_UNTRIGGERED" : signal.executionStatus;
-        signal.outcome = { status: "EXPIRED_BEFORE_EXIT", pnl: 0, closedAt: new Date().toISOString() };
+        signal.outcome = {
+          outcomeType: "EXPIRED",
+          status: "EXPIRED_BEFORE_EXIT",
+          exitPrice: null,
+          grossPnl: 0,
+          netPnl: 0,
+          pnl: 0,
+          currency: meta.currency,
+          isWin: null,
+          closedAt: new Date(now).toISOString()
+        };
         updatedSignals.push(signal);
         continue;
       }
 
       // 2. Check Price vs Stop Loss & Targets
-      const price = currentPriceUpdates[signal.instrument];
-      if (!price) continue;
+      const price = currentPriceUpdates ? currentPriceUpdates[signal.instrument] : undefined;
+      if (typeof price !== "number" || !Number.isFinite(price) || price <= 0) continue;
+
+      if (
+        typeof signal.entryPrice !== "number" || !Number.isFinite(signal.entryPrice) || signal.entryPrice <= 0 ||
+        typeof signal.stopLoss !== "number" || !Number.isFinite(signal.stopLoss) || signal.stopLoss <= 0 ||
+        typeof signal.target1 !== "number" || !Number.isFinite(signal.target1) || signal.target1 <= 0 ||
+        typeof signal.suggestedQuantity !== "number" || !Number.isFinite(signal.suggestedQuantity) || signal.suggestedQuantity <= 0
+      ) {
+        continue;
+      }
 
       const isLong = signal.direction === "LONG";
+      const hasTarget2 = typeof signal.target2 === "number" && Number.isFinite(signal.target2) && signal.target2 > 0;
       let exitHit = null;
 
       if (isLong) {
         if (price <= signal.stopLoss) exitHit = { type: "STOP_LOSS_HIT", exitPrice: price };
-        else if (price >= signal.target2) exitHit = { type: "TARGET_2_HIT", exitPrice: price };
+        else if (hasTarget2 && price >= signal.target2) exitHit = { type: "TARGET_2_HIT", exitPrice: price };
         else if (price >= signal.target1) exitHit = { type: "TARGET_1_HIT", exitPrice: price };
-      } else {
+      } else if (signal.direction === "SHORT") {
         // Short
         if (price >= signal.stopLoss) exitHit = { type: "STOP_LOSS_HIT", exitPrice: price };
-        else if (price <= signal.target2) exitHit = { type: "TARGET_2_HIT", exitPrice: price };
+        else if (hasTarget2 && price <= signal.target2) exitHit = { type: "TARGET_2_HIT", exitPrice: price };
         else if (price <= signal.target1) exitHit = { type: "TARGET_1_HIT", exitPrice: price };
       }
 
@@ -430,16 +539,21 @@ EXECUTION STATE:${signal.executionStatus} (${signal.manualConfirmationStatus})
         signal.lifecycleState = "OUTCOME_RECORDED";
         const priceDiff = isLong ? exitHit.exitPrice - signal.entryPrice : signal.entryPrice - exitHit.exitPrice;
         const grossPnl = Number((priceDiff * signal.suggestedQuantity).toFixed(2));
-        const estCosts = signal.estimatedCosts?.totalCost || 20;
-        const netPnl = Number((grossPnl - estCosts).toFixed(2));
+        const rawCost = Number(signal.estimatedCosts?.totalCost);
+        const estRoundTripCosts = Number.isFinite(rawCost) && rawCost >= 0 ? Number((rawCost * 2).toFixed(2)) : 0;
+        const netPnl = Number((grossPnl - estRoundTripCosts).toFixed(2));
 
         signal.outcome = {
           outcomeType: exitHit.type,
+          status: exitHit.type,
           exitPrice: exitHit.exitPrice,
           grossPnl,
+          estimatedRoundTripCost: estRoundTripCosts,
           netPnl,
+          pnl: netPnl,
+          currency: meta.currency,
           isWin: netPnl > 0,
-          closedAt: new Date().toISOString()
+          closedAt: new Date(now).toISOString()
         };
         updatedSignals.push(signal);
       }
@@ -451,6 +565,52 @@ EXECUTION STATE:${signal.executionStatus} (${signal.manualConfirmationStatus})
     return updatedSignals;
   }
 
+  _computeOutcomeStats(signals = []) {
+    const expired = signals.filter(
+      (s) => s.lifecycleState === "EXPIRED" ||
+        s.outcome?.outcomeType === "EXPIRED" ||
+        s.outcome?.status === "EXPIRED_BEFORE_EXIT"
+    );
+    const resolved = signals.filter(
+      (s) => s.outcome &&
+        s.outcome.closedAt &&
+        s.outcome.outcomeType !== "EXPIRED" &&
+        s.outcome.status !== "EXPIRED_BEFORE_EXIT" &&
+        typeof s.outcome.netPnl === "number" &&
+        Number.isFinite(s.outcome.netPnl)
+    );
+
+    const targetHits = resolved.filter(
+      (s) => s.outcome.outcomeType === "TARGET_1_HIT" || s.outcome.outcomeType === "TARGET_2_HIT" || s.outcome.outcomeType === "TARGET_HIT"
+    );
+    const stopLossHits = resolved.filter((s) => s.outcome.outcomeType === "STOP_LOSS_HIT");
+    const wins = resolved.filter((s) => s.outcome.netPnl > 0);
+    const losses = resolved.filter((s) => s.outcome.netPnl <= 0);
+
+    const totalWinPnl = wins.reduce((sum, s) => sum + s.outcome.netPnl, 0);
+    const totalLossPnl = Math.abs(losses.reduce((sum, s) => sum + s.outcome.netPnl, 0));
+    const totalNetPnl = totalWinPnl - totalLossPnl;
+
+    const winRatePct = resolved.length > 0 ? Number(((wins.length / resolved.length) * 100).toFixed(2)) : 0;
+    const profitFactor = totalLossPnl === 0 ? (totalWinPnl > 0 ? 999 : 0) : Number((totalWinPnl / totalLossPnl).toFixed(2));
+    const netExpectancy = resolved.length > 0 ? Number((totalNetPnl / resolved.length).toFixed(2)) : 0;
+
+    return {
+      resolvedCount: resolved.length,
+      expiredCount: expired.length,
+      targetHitsCount: targetHits.length,
+      stopLossHitsCount: stopLossHits.length,
+      winsCount: wins.length,
+      lossesCount: losses.length,
+      winRatePct,
+      profitFactor,
+      expectancy: netExpectancy,
+      totalWinPnl: Number(totalWinPnl.toFixed(2)),
+      totalLossPnl: Number(totalLossPnl.toFixed(2)),
+      totalNetPnl: Number(totalNetPnl.toFixed(2))
+    };
+  }
+
   /**
    * Returns complete signal telemetry and performance analytics.
    */
@@ -459,17 +619,8 @@ EXECUTION STATE:${signal.executionStatus} (${signal.manualConfirmationStatus})
     const active = all.filter((s) => s.lifecycleState === "ACTIVE");
     const approved = all.filter((s) => s.lifecycleState === "ACTIVE" || s.lifecycleState === "OUTCOME_RECORDED" || s.lifecycleState === "EXPIRED");
     const rejected = all.filter((s) => s.lifecycleState === "REJECTED_BY_RISK_SENTINEL");
-    const completed = all.filter((s) => s.outcome && s.outcome.closedAt);
 
-    const wins = completed.filter((s) => s.outcome.isWin);
-    const losses = completed.filter((s) => !s.outcome.isWin);
-
-    const totalWinPnl = wins.reduce((sum, s) => sum + s.outcome.netPnl, 0);
-    const totalLossPnl = Math.abs(losses.reduce((sum, s) => sum + s.outcome.netPnl, 0));
-
-    const winRatePct = completed.length > 0 ? Number(((wins.length / completed.length) * 100).toFixed(2)) : 0;
-    const profitFactor = totalLossPnl === 0 ? (totalWinPnl > 0 ? 999 : 0) : Number((totalWinPnl / totalLossPnl).toFixed(2));
-    const netExpectancy = completed.length > 0 ? Number(((totalWinPnl - totalLossPnl) / completed.length).toFixed(2)) : 0;
+    const stats = this._computeOutcomeStats(all);
 
     // Long vs Short breakdown
     const longSignals = all.filter((s) => s.direction === "LONG");
@@ -485,19 +636,74 @@ EXECUTION STATE:${signal.executionStatus} (${signal.manualConfirmationStatus})
       brokerIntegration: this.brokerIntegration,
       totalSignalsGenerated: all.length,
       activeSignalsCount: active.length,
+      pendingOutcomeCount: active.length,
       approvedSignalsCount: approved.length,
       rejectedSignalsCount: rejected.length,
-      completedOutcomesCount: completed.length,
-      winRatePct,
-      profitFactor,
-      netExpectancy,
-      totalWinPnl: Number(totalWinPnl.toFixed(2)),
-      totalLossPnl: Number(totalLossPnl.toFixed(2)),
+      completedOutcomesCount: stats.resolvedCount,
+      expiredOutcomesCount: stats.expiredCount,
+      targetHitsCount: stats.targetHitsCount,
+      stopLossHitsCount: stats.stopLossHitsCount,
+      winsCount: stats.winsCount,
+      lossesCount: stats.lossesCount,
+      winRatePct: stats.winRatePct,
+      profitFactor: stats.profitFactor,
+      netExpectancy: stats.expectancy,
+      totalWinPnl: stats.totalWinPnl,
+      totalLossPnl: stats.totalLossPnl,
+      totalNetPnl: stats.totalNetPnl,
       longSignalsCount: longSignals.length,
       shortSignalsCount: shortSignals.length,
       regimeDistribution: regimeStats,
+      agentExamReport: this.getAgentExamReport(),
       recentSignals: all.slice(-20).reverse()
     };
+  }
+
+  /**
+   * Returns truthful per-agent paper signal exam / accuracy report.
+   * Never fabricates win rates: 0 resolved trades always reports 0%.
+   */
+  getAgentExamReport() {
+    const grouped = new Map();
+    for (const signal of this.signals.values()) {
+      const id = signal.agentId || "unknown";
+      if (!grouped.has(id)) grouped.set(id, []);
+      grouped.get(id).push(signal);
+    }
+
+    const report = {};
+    for (const [agentId, sigs] of grouped.entries()) {
+      const stats = this._computeOutcomeStats(sigs);
+      const currencyBreakdown = {};
+      for (const s of sigs) {
+        const cur = this.resolveCurrencyMeta({
+          instrument: s.instrument,
+          market: s.market,
+          estimatedCosts: s.estimatedCosts
+        }).currency;
+        currencyBreakdown[cur] = (currencyBreakdown[cur] || 0) + 1;
+      }
+
+      report[agentId] = {
+        agentId,
+        totalSignals: sigs.length,
+        activeSignals: sigs.filter((s) => s.lifecycleState === "ACTIVE").length,
+        rejectedSignals: sigs.filter((s) => s.lifecycleState === "REJECTED_BY_RISK_SENTINEL").length,
+        expiredSignals: stats.expiredCount,
+        resolvedTrades: stats.resolvedCount,
+        targetHits: stats.targetHitsCount,
+        stopLossHits: stats.stopLossHitsCount,
+        wins: stats.winsCount,
+        losses: stats.lossesCount,
+        winRatePct: stats.winRatePct,
+        profitFactor: stats.profitFactor,
+        expectancy: stats.expectancy,
+        totalNetPnl: stats.totalNetPnl,
+        currencyBreakdown
+      };
+    }
+
+    return report;
   }
 
   getActiveSignals() {
