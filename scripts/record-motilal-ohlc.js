@@ -10,8 +10,12 @@
  * - Persists deduplicated JSONL 15-minute OHLC bars under data/trading/motilal-ohlc/.
  *
  * Usage:
+ *   node scripts/record-motilal-ohlc.js --help
  *   node scripts/record-motilal-ohlc.js --probe
  *   node scripts/record-motilal-ohlc.js --loop [--interval-sec=30]
+ *   node scripts/record-motilal-ohlc.js --probe --mongo
+ *   node scripts/record-motilal-ohlc.js --loop --mongo --no-jsonl
+ *   OHLC_RECORDER_STORAGE=both node scripts/record-motilal-ohlc.js --loop
  */
 
 const fs = require("fs");
@@ -39,41 +43,21 @@ function loadDotEnv(envPath) {
 loadDotEnv(path.join(__dirname, "..", ".env"));
 
 const { IndianEquityMarketDataConnector } = require("../src/trading/connectors/indianEquityConnector");
-
-const DEFAULT_SYMBOLS = [
-  "NSE:NIFTY50",
-  "NSE:BANKNIFTY",
-  "NSE:RELIANCE",
-  "NSE:TCS",
-  "NSE:HDFCBANK",
-  "NSE:INFY"
-];
+const {
+  DEFAULT_SYMBOLS,
+  DEFAULT_TIMEFRAME,
+  getBucketStartIso,
+  isNseMarketHoursIst,
+  normalizeStorageMode,
+  upsertOhlcBarMongo,
+  sanitizeErrorMessage
+} = require("../src/trading/services/motilalOhlcCloudRecorder");
 
 const OUT_DIR = path.join(__dirname, "..", "data", "trading", "motilal-ohlc");
-const BUCKET_MS = 15 * 60 * 1000;
-
-function getBucketStartIso(timestampIso) {
-  const ms = new Date(timestampIso).getTime();
-  const safeMs = Number.isFinite(ms) ? ms : Date.now();
-  const bucketMs = Math.floor(safeMs / BUCKET_MS) * BUCKET_MS;
-  return new Date(bucketMs).toISOString();
-}
 
 function getSymbolFilePath(symbol) {
   const safe = String(symbol).replace(/[^A-Z0-9_-]/gi, "_");
   return path.join(OUT_DIR, `${safe}_15m.jsonl`);
-}
-
-function isNseMarketHoursIst(now = new Date()) {
-  // Convert UTC timestamp to IST (UTC+5:30)
-  const istMs = now.getTime() + 5.5 * 60 * 60 * 1000;
-  const ist = new Date(istMs);
-  const day = ist.getUTCDay(); // 0=Sun, 6=Sat
-  if (day === 0 || day === 6) return false;
-  const minutesSinceMidnight = ist.getUTCHours() * 60 + ist.getUTCMinutes();
-  const openMinutes = 9 * 60 + 15; // 09:15 IST
-  const closeMinutes = 15 * 60 + 30; // 15:30 IST
-  return minutesSinceMidnight >= openMinutes && minutesSinceMidnight <= closeMinutes;
 }
 
 function readJsonlBars(filePath) {
@@ -163,86 +147,218 @@ function upsertBar(quote) {
   return { action, filePath, bar, totalBars: bars.length };
 }
 
-async function pollOnce(connector, symbols) {
+function printHelp() {
+  console.log(`
+GARUDA MOTILAL_MOAPI -> 15m OHLC Recorder (READ-ONLY / NO YAHOO / NO SYNTHETIC)
+
+Usage:
+  node scripts/record-motilal-ohlc.js --probe [options]
+  node scripts/record-motilal-ohlc.js --loop [options]
+  node scripts/record-motilal-ohlc.js --help
+
+Options:
+  --probe                  Run a single read-only poll and exit
+  --loop                   Poll continuously during NSE hours (Mon-Fri 09:15-15:30 IST)
+  --interval-sec=<5..900>  Poll interval in seconds for --loop (default: 30)
+  --mongo                  Enable MongoDB upsert persistence (uses MONGODB_URI)
+  --no-jsonl               Disable local JSONL file writes
+  --storage=<mode>         Storage mode: jsonl | mongo | both (overrides env)
+  --help, -h               Show this help and exit
+
+Environment:
+  OHLC_RECORDER_STORAGE    jsonl | mongo | both (default: jsonl)
+  MONGODB_URI              Required when storage mode is mongo or both
+`);
+}
+
+function resolveStorageMode(flags, env = process.env) {
+  if (flags.storageArg !== null) {
+    return normalizeStorageMode(flags.storageArg);
+  }
+  if (flags.mongo && flags.noJsonl) return "mongo";
+  if (flags.mongo) return "both";
+  if (flags.noJsonl) return "mongo";
+  if (env.OHLC_RECORDER_STORAGE !== undefined && String(env.OHLC_RECORDER_STORAGE).trim() !== "") {
+    return normalizeStorageMode(env.OHLC_RECORDER_STORAGE);
+  }
+  return "jsonl";
+}
+
+async function pollOnce(connector, symbols, { storageMode = "jsonl", mongoModel = null } = {}) {
+  const useJsonl = storageMode === "jsonl" || storageMode === "both";
+  const useMongo = storageMode === "mongo" || storageMode === "both";
   const results = [];
+
   for (const symbol of symbols) {
     try {
       const quote = await connector.fetchLiveQuote(symbol);
       if (quote && quote.ok && quote.dataSource === "MOTILAL_MOAPI" && quote.isSynthetic === false) {
-        const saved = upsertBar(quote);
-        results.push({ ok: true, symbol, ...saved });
+        let jsonlRes = null;
+        let mongoRes = null;
+
+        if (useJsonl) {
+          jsonlRes = upsertBar(quote);
+        }
+        if (useMongo) {
+          mongoRes = await upsertOhlcBarMongo(quote, {
+            model: mongoModel,
+            timeframe: DEFAULT_TIMEFRAME
+          });
+        }
+
+        const primary = jsonlRes || mongoRes;
+        const targets = [];
+        if (jsonlRes) targets.push(path.basename(jsonlRes.filePath));
+        if (mongoRes) targets.push(`mongo:${mongoRes.action}`);
+        results.push({ ok: true, symbol, jsonl: jsonlRes, mongo: mongoRes });
         console.log(
-          `  ✔ ${symbol.padEnd(14)} ${saved.action.padEnd(7)} bucket=${saved.bar.bucketStart} O=${saved.bar.open} H=${saved.bar.high} L=${saved.bar.low} C=${saved.bar.close} n=${saved.bar.samples} -> ${path.basename(saved.filePath)}`
+          `  ✔ ${symbol.padEnd(14)} ${primary.action.padEnd(7)} bucket=${primary.bar.bucketStart} O=${primary.bar.open} H=${primary.bar.high} L=${primary.bar.low} C=${primary.bar.close} n=${primary.bar.samples} -> ${targets.join(", ")}`
         );
       } else {
         results.push({ ok: false, symbol, error: (quote && quote.error) || "QUOTE_UNAVAILABLE" });
         console.log(`  ⚠ ${symbol.padEnd(14)} SKIPPED  err=${(quote && quote.error) || "QUOTE_UNAVAILABLE"}`);
       }
     } catch (err) {
-      results.push({ ok: false, symbol, error: err.message });
-      console.log(`  ✖ ${symbol.padEnd(14)} ERROR    err=${err.message}`);
+      const safeErr = sanitizeErrorMessage(err);
+      results.push({ ok: false, symbol, error: safeErr });
+      console.log(`  ✖ ${symbol.padEnd(14)} ERROR    err=${safeErr}`);
     }
   }
   return results;
 }
 
 function parseArgs(argv) {
+  const isHelp = argv.includes("--help") || argv.includes("-h");
   const isProbe = argv.includes("--probe");
   const isLoop = argv.includes("--loop");
+  const mongo = argv.includes("--mongo");
+  const noJsonl = argv.includes("--no-jsonl");
+  let storageArg = null;
   let intervalSec = 30;
   for (const arg of argv) {
     if (arg.startsWith("--interval-sec=")) {
       const v = Number(arg.split("=")[1]);
       if (Number.isFinite(v) && v >= 5 && v <= 900) intervalSec = Math.floor(v);
+    } else if (arg.startsWith("--storage=")) {
+      storageArg = arg.slice("--storage=".length);
     }
   }
-  return { isProbe, isLoop, intervalSec };
+  return { isHelp, isProbe, isLoop, intervalSec, mongo, noJsonl, storageArg };
 }
 
+let activeSleepTimer = null;
+let activeSleepResolve = null;
+
 function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+  return new Promise((resolve) => {
+    activeSleepResolve = resolve;
+    activeSleepTimer = setTimeout(() => {
+      activeSleepTimer = null;
+      activeSleepResolve = null;
+      resolve();
+    }, ms);
+  });
+}
+
+function cancelSleep() {
+  if (activeSleepTimer) {
+    clearTimeout(activeSleepTimer);
+    activeSleepTimer = null;
+  }
+  if (activeSleepResolve) {
+    const fn = activeSleepResolve;
+    activeSleepResolve = null;
+    fn();
+  }
 }
 
 async function main() {
-  const { isProbe, isLoop, intervalSec } = parseArgs(process.argv.slice(2));
-  if (!isProbe && !isLoop) {
-    console.log("Usage: node scripts/record-motilal-ohlc.js --probe | --loop [--interval-sec=30]");
+  const args = parseArgs(process.argv.slice(2));
+  if (args.isHelp) {
+    printHelp();
+    process.exit(0);
+  }
+  if (!args.isProbe && !args.isLoop) {
+    printHelp();
     process.exit(1);
   }
 
-  fs.mkdirSync(OUT_DIR, { recursive: true });
+  let storageMode;
+  try {
+    storageMode = resolveStorageMode(args, process.env);
+  } catch (err) {
+    console.error(`CONFIGURATION ERROR: ${sanitizeErrorMessage(err)}`);
+    process.exit(1);
+  }
+
+  const useJsonl = storageMode === "jsonl" || storageMode === "both";
+  const useMongo = storageMode === "mongo" || storageMode === "both";
+
+  if (useJsonl) {
+    fs.mkdirSync(OUT_DIR, { recursive: true });
+  }
+
+  let mongoose = null;
+  if (useMongo) {
+    const connectDB = require("../src/database/db");
+    const ok = await connectDB();
+    if (!ok) {
+      console.error("FATAL: MongoDB connection required for storage mode:", storageMode);
+      process.exit(2);
+    }
+    mongoose = require("mongoose");
+  }
+
   const connector = new IndianEquityMarketDataConnector();
 
   console.log(`\n🦅 GARUDA MOTILAL_MOAPI → 15m OHLC RECORDER (READ-ONLY / NO YAHOO / NO SYNTHETIC)`);
-  console.log(`   Mode: ${isProbe ? "PROBE (single read-only poll)" : `LOOP (${intervalSec}s during 09:15–15:30 IST)`}`);
-  console.log(`   Output: ${OUT_DIR}\n`);
+  console.log(`   Mode: ${args.isProbe ? "PROBE (single read-only poll)" : `LOOP (${args.intervalSec}s during 09:15–15:30 IST)`}`);
+  console.log(`   Storage: ${storageMode}${useJsonl ? ` (dir=${OUT_DIR})` : ""}${useMongo ? " (mongodb=connected)" : ""}\n`);
 
-  if (isProbe) {
-    const results = await pollOnce(connector, DEFAULT_SYMBOLS);
+  const cleanupMongo = async () => {
+    if (mongoose && mongoose.connection && mongoose.connection.readyState !== 0) {
+      try {
+        await mongoose.disconnect();
+      } catch (_) {
+        // Ignore disconnect errors during exit
+      }
+    }
+  };
+
+  if (args.isProbe) {
+    const results = await pollOnce(connector, DEFAULT_SYMBOLS, { storageMode });
     const okCount = results.filter((r) => r.ok).length;
     console.log(`\n   Summary: ${okCount}/${DEFAULT_SYMBOLS.length} live MOTILAL_MOAPI bars recorded.`);
+    await cleanupMongo();
     process.exit(okCount > 0 ? 0 : 2);
   }
 
   // Loop mode (NSE hours only: 09:15–15:30 IST Mon–Fri)
   let running = true;
-  process.on("SIGINT", () => { running = false; });
-  process.on("SIGTERM", () => { running = false; });
+  const onStopSignal = () => {
+    running = false;
+    cancelSleep();
+  };
+  process.on("SIGINT", onStopSignal);
+  process.on("SIGTERM", onStopSignal);
 
   while (running) {
     const now = new Date();
     if (isNseMarketHoursIst(now)) {
       console.log(`[${now.toISOString()}] Polling live MOTILAL_MOAPI quotes...`);
-      await pollOnce(connector, DEFAULT_SYMBOLS);
-      await sleep(intervalSec * 1000);
+      await pollOnce(connector, DEFAULT_SYMBOLS, { storageMode });
+      if (!running) break;
+      await sleep(args.intervalSec * 1000);
     } else {
       console.log(`[${now.toISOString()}] Outside NSE hours (09:15–15:30 IST Mon–Fri). Standby 60s.`);
       await sleep(60 * 1000);
     }
   }
+
+  await cleanupMongo();
 }
 
 main().catch((err) => {
-  console.error("FATAL MOTILAL RECORDER ERROR:", err);
+  console.error("FATAL MOTILAL RECORDER ERROR:", sanitizeErrorMessage(err));
   process.exit(1);
 });
