@@ -43,6 +43,21 @@ if (String(process.env.GARUDA_KEEPALIVE ?? "true").toLowerCase() !== "false") {
         }
 
         // Asynchronously connect to MongoDB in background
+        let ohlcCloudRecorder = null;
+        const startOhlcCloudRecorderIfEnabled = () => {
+            if (ohlcCloudRecorder) return;
+            const { isCloudRecorderEnabled, createMotilalOhlcCloudRecorder } = require("./src/trading/services/motilalOhlcCloudRecorder");
+            if (!isCloudRecorderEnabled()) return;
+            try {
+                ohlcCloudRecorder = createMotilalOhlcCloudRecorder();
+                ohlcCloudRecorder.start();
+                process.once("SIGTERM", () => ohlcCloudRecorder && ohlcCloudRecorder.stop());
+                process.once("SIGINT", () => ohlcCloudRecorder && ohlcCloudRecorder.stop());
+            } catch (e) {
+                console.error("[GARUDA] Motilal OHLC cloud recorder boot failed:", e.message);
+            }
+        };
+
         const mongoConnected = await connectDB();
         console.log(`[GARUDA] Database status: ${mongoConnected ? "connected" : "degraded"}`);
 
@@ -78,6 +93,7 @@ if (String(process.env.GARUDA_KEEPALIVE ?? "true").toLowerCase() !== "false") {
                   initRevenueOperatingCycle();
                   const { bootMarketingOs } = require("./src/services/marketingOs/runtimeManager");
                   await bootMarketingOs();
+                  startOhlcCloudRecorderIfEnabled();
                   console.log("[GARUDA] Heartbeat: Mongo reconnected — workers & Marketing OS booted ✓");
                 } catch(e){ console.error("[GARUDA] heartbeat boot failed:", e.message); }
               } else if (retries++ < 12) {
@@ -88,6 +104,7 @@ if (String(process.env.GARUDA_KEEPALIVE ?? "true").toLowerCase() !== "false") {
                     initRevenueOperatingCycle();
                     const { bootMarketingOs } = require("./src/services/marketingOs/runtimeManager");
                     await bootMarketingOs();
+                    startOhlcCloudRecorderIfEnabled();
                     console.log("[GARUDA] Heartbeat: reconnect success — workers & Marketing OS booted ✓");
                   }
                 } catch {}
@@ -343,6 +360,17 @@ if (String(process.env.GARUDA_KEEPALIVE ?? "true").toLowerCase() !== "false") {
             console.log("[GARUDA] 🦅 24/7 Autonomous Cloud Market Desk armed.");
         } catch (e) {
             console.error("[GARUDA] Cloud Market Desk boot failed:", e.message);
+        }
+
+        // ── Opt-In Motilal MOAPI -> MongoDB 15m OHLC Cloud Recorder (DEFAULT: OFF) ──
+        // Starts ONLY when ENABLE_MOTILAL_OHLC_CLOUD_RECORDER=true AND MongoDB is connected
+        // (also retried automatically by the heartbeat reconnect loop above).
+        if (String(process.env.ENABLE_MOTILAL_OHLC_CLOUD_RECORDER || "false").trim().toLowerCase() === "true") {
+            if (mongoConnected) {
+                startOhlcCloudRecorderIfEnabled();
+            } else {
+                console.log("[GARUDA] Motilal OHLC cloud recorder deferred — waiting for MongoDB reconnect.");
+            }
         }
 
         // ── 24/7 Autonomous Outbound Flywheel Daemon (Render Cloud 24x7) ──
