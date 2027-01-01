@@ -1,6 +1,6 @@
 {
-  "checkedAt": "2027-01-01T06:59:08.238Z",
-  "commit": "39fc125",
+  "checkedAt": "2027-01-01T19:54:39.700Z",
+  "commit": "8b44caa",
   "status": "DEFECTS_DETECTED",
   "totalChecks": 34,
   "passedChecks": 33,
@@ -9,7 +9,7 @@
     {
       "id": "test:src/cli/garudaAgent.test.js",
       "ok": false,
-      "durationMs": 2403,
+      "durationMs": 1773,
       "exitCode": 1,
       "errorTail": "wn_subagents runs bounded parallel workers and emits live numbered terminal progress: Missing STARTED line for Agent 1/3\n  ✖ FAIL executeSingleTool spawn_subagents handles agent tasks and isolates failing command_exec dependencies: Expected agent task a1 to succeed, got:\nSubagent Queue Status: STOPPED_AT_FAILURE | Completed: 0/3 | MaxConcurrency: 2\n[Agent 1/3] a1 (VERIFIED_FAILURE)\n[Agent 2/3] c_fail (VERIFIED_FAILURE)\n[Agent 3/3] c_dep (PENDING)"
     }
