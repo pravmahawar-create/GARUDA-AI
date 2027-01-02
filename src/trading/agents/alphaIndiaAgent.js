@@ -17,7 +17,7 @@ class AlphaIndiaAgent {
     this.marketDataEngine = options.marketDataEngine || defaultMarketDataEngine;
     this.marketDataHub = options.marketDataHub || defaultMarketDataHub;
     this.marketRegimeClassifier = options.marketRegimeClassifier || defaultMarketRegimeClassifier;
-    this.supportedSymbols = ["NSE:NIFTY50", "NSE:BANKNIFTY", "NSE:RELIANCE", "NSE:TCS", "NSE:HDFCBANK", "NSE:NIFTYBEES"];
+    this.supportedSymbols = ["NSE:NIFTY50", "NSE:BANKNIFTY", "NSE:RELIANCE", "NSE:TCS", "NSE:HDFCBANK", "NSE:NIFTYBEES", "NSE:INFY"];
   }
 
   /**
@@ -35,9 +35,17 @@ class AlphaIndiaAgent {
       return { agentId: this.agentId, symbol, opportunity: null, reason: "UNSUPPORTED_SYMBOL_FOR_ALPHA_INDIA" };
     }
 
-    const bars = bars15m === null || bars15m === undefined
-      ? this.marketDataEngine.generateSyntheticBars({ symbol, count: 60, intervalMinutes: 15 })
-      : bars15m;
+    if (bars15m === null || bars15m === undefined) {
+      return {
+        agentId: this.agentId,
+        symbol,
+        opportunity: null,
+        status: "UNAVAILABLE",
+        reason: "MARKET_DATA_UNAVAILABLE"
+      };
+    }
+
+    const bars = bars15m;
     if (!Array.isArray(bars) || bars.length < 35) {
       return { agentId: this.agentId, symbol, opportunity: null, reason: "INSUFFICIENT_DATA" };
     }

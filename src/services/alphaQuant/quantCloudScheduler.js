@@ -14,14 +14,16 @@ const { defaultPersistenceService } = require('./quantPersistenceService');
 
 class QuantCloudScheduler {
   constructor(options = {}) {
-    this.pollIntervalMs = options.pollIntervalMs || 30000; // Check every 30s
+    this.pollIntervalMs = options.pollIntervalMs || 5 * 60 * 1000; // Quota-safe default: check every 5 min
     this.timer = null;
     this.isRunning = false;
     this.lastPulseDateKey = null;
+    this.lastDispatchedDateKey = null;
+    this.lastDbCheckAt = 0;
+    this.lastDbCheckDateKey = null;
     this.lastDeliveryConfirmation = null;
     this.isDispatching = false;
     this.consecutiveFailures = 0;
-    this.initPersistence();
   }
 
   async initPersistence() {
@@ -29,7 +31,10 @@ class QuantCloudScheduler {
       const state = await defaultPersistenceService.loadSessionState('QUANT_CLOUD_SCHEDULER');
       if (state && state.lastPulseDate) {
         this.lastPulseDateKey = state.lastPulseDate;
+        this.lastDispatchedDateKey = state.lastPulseDate;
       }
+      this.lastDbCheckAt = Date.now();
+      this.lastDbCheckDateKey = this.getIstMetrics().dateKey;
     } catch (e) {}
   }
 
@@ -50,7 +55,7 @@ class QuantCloudScheduler {
       dateKey,
       isWeekday,
       timeFormatted,
-      isOpeningBellWindow: totalMinutesIST >= 525 && totalMinutesIST <= 575 // 08:45 AM pre-market to 09:35 AM IST fallback
+      isOpeningBellWindow: totalMinutesIST >= 555 && totalMinutesIST <= 575 // 09:15 AM to 09:35 AM IST
     };
   }
 
@@ -72,19 +77,25 @@ class QuantCloudScheduler {
       return;
     }
 
-    // 3. Duplicate Prevention: Check if pulse already sent today
-    if (this.lastPulseDateKey === ist.dateKey) {
+    // 3. Duplicate Prevention: Check in-memory lock before hitting MongoDB
+    if (this.lastPulseDateKey === ist.dateKey || this.lastDispatchedDateKey === ist.dateKey) {
       return;
     }
 
-    // Double check database state to prevent duplicate delivery across Render redeploys
-    try {
-      const session = await defaultPersistenceService.loadSessionState('QUANT_CLOUD_SCHEDULER');
-      if (session && session.lastPulseDate === ist.dateKey) {
-        this.lastPulseDateKey = ist.dateKey;
-        return;
-      }
-    } catch (e) {}
+    // Double check database state at most once per pollIntervalMs per day to protect MongoDB quota
+    const dbCheckFresh = this.lastDbCheckDateKey === ist.dateKey && (Date.now() - this.lastDbCheckAt) < this.pollIntervalMs;
+    if (!dbCheckFresh) {
+      try {
+        this.lastDbCheckAt = Date.now();
+        this.lastDbCheckDateKey = ist.dateKey;
+        const session = await defaultPersistenceService.loadSessionState('QUANT_CLOUD_SCHEDULER');
+        if (session && session.lastPulseDate === ist.dateKey) {
+          this.lastPulseDateKey = ist.dateKey;
+          this.lastDispatchedDateKey = ist.dateKey;
+          return;
+        }
+      } catch (e) {}
+    }
 
     console.log(`[QuantCloudScheduler] 🔔 09:15 AM IST Opening Bell detected (${ist.dateKey} ${ist.timeFormatted}). Triggering autonomous market pulse...`);
     await this.executeDispatchWithRetry(ist.dateKey);
@@ -124,6 +135,7 @@ class QuantCloudScheduler {
 
     if (dispatchResult && dispatchResult.success !== false) {
       this.lastPulseDateKey = dateKey;
+      this.lastDispatchedDateKey = dateKey;
       this.consecutiveFailures = 0;
       const isSuppressed = Boolean(dispatchResult.suppressed || dispatchResult.blockedByRealDataGate);
       this.lastDeliveryConfirmation = {
@@ -171,7 +183,7 @@ class QuantCloudScheduler {
    */
   async triggerNow(force = false) {
     const ist = this.getIstMetrics();
-    if (!force && this.lastPulseDateKey === ist.dateKey) {
+    if (!force && (this.lastPulseDateKey === ist.dateKey || this.lastDispatchedDateKey === ist.dateKey)) {
       return {
         success: true,
         alreadyDispatchedToday: true,
@@ -190,10 +202,16 @@ class QuantCloudScheduler {
     this.isRunning = true;
     console.log(`🦅 [QuantCloudScheduler] Autonomous 09:15 AM IST Cloud Scheduler BOOTED. Polling every ${this.pollIntervalMs / 1000}s.`);
 
-    // Immediate check on boot
-    this.checkAndTriggerScheduledPulse().catch(err => {
-      console.warn('[QuantCloudScheduler] Boot check warning:', err.message);
-    });
+    // Hydrate persisted state once on boot, then perform opening-bell check
+    this.initPersistence()
+      .catch(() => {})
+      .then(() => {
+        if (!this.isRunning) return;
+        return this.checkAndTriggerScheduledPulse();
+      })
+      .catch(err => {
+        console.warn('[QuantCloudScheduler] Boot check warning:', err.message);
+      });
 
     this.timer = setInterval(() => {
       this.checkAndTriggerScheduledPulse().catch(err => {

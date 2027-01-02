@@ -312,8 +312,8 @@ if (String(process.env.GARUDA_KEEPALIVE ?? "true").toLowerCase() !== "false") {
         }
 
         // ── 24/7 Alpha-Quant NIFTY Options Sniper Daemon (Render Cloud 24x7) ──
-        // Continuous market hours (09:15 AM - 03:30 PM IST) institutional scanning with Telegram dispatch
-        const quantSniperEnabled = String(process.env.GARUDA_QUANT_SNIPER ?? "true").toLowerCase() !== "false";
+        // Strictly opt-in to protect Render free/starter quota and avoid blind boot spawn loops
+        const quantSniperEnabled = String(process.env.GARUDA_QUANT_SNIPER || "").toLowerCase() === "true";
         if (quantSniperEnabled) {
             try {
                 const { spawn } = require("child_process");
@@ -354,12 +354,18 @@ if (String(process.env.GARUDA_KEEPALIVE ?? "true").toLowerCase() !== "false") {
         }
 
         // ── 24/7 Autonomous Cloud Market Desk (Render Cloud 24x7) ──
-        try {
-            const { defaultCloudMarketDesk } = require("./src/trading/cloud/cloudAutonomousMarketDesk");
-            defaultCloudMarketDesk.start();
-            console.log("[GARUDA] 🦅 24/7 Autonomous Cloud Market Desk armed.");
-        } catch (e) {
-            console.error("[GARUDA] Cloud Market Desk boot failed:", e.message);
+        // Strictly opt-in to prevent blind 30s polling on Render boot
+        const cloudMarketDeskEnabled = String(process.env.ENABLE_CLOUD_MARKET_DESK || "").toLowerCase() === "true";
+        if (cloudMarketDeskEnabled) {
+            try {
+                const { defaultCloudMarketDesk } = require("./src/trading/cloud/cloudAutonomousMarketDesk");
+                defaultCloudMarketDesk.start();
+                console.log("[GARUDA] 🦅 24/7 Autonomous Cloud Market Desk armed.");
+            } catch (e) {
+                console.error("[GARUDA] Cloud Market Desk boot failed:", e.message);
+            }
+        } else {
+            console.log("[GARUDA] Cloud Market Desk idle — set ENABLE_CLOUD_MARKET_DESK=true to enable");
         }
 
         // ── Opt-In Motilal MOAPI -> MongoDB 15m OHLC Cloud Recorder (DEFAULT: OFF) ──

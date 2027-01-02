@@ -59,12 +59,15 @@ class RiskSentinel {
     const validSecrets = [
       process.env.FOUNDER_ADMIN_KEY,
       process.env.GARUDA_FOUNDER_KEY,
-      process.env.FOUNDER_SECRET,
-      "garuda_test_founder_key_2026"
-    ].filter(Boolean);
+      process.env.FOUNDER_SECRET
+    ].filter((s) => typeof s === "string" && s.trim().length > 0);
 
-    const isAuthorized = auth.founderKey && validSecrets.includes(auth.founderKey);
-    if (!isAuthorized && !auth.skipAuthForTesting) {
+    const safeAuth = auth && typeof auth === "object" ? auth : {};
+    const isAuthorized = validSecrets.length > 0
+      && typeof safeAuth.founderKey === "string"
+      && safeAuth.founderKey.length > 0
+      && validSecrets.includes(safeAuth.founderKey);
+    if (!isAuthorized) {
       throw new Error("FOUNDER_APPROVAL_REQUIRED: Risk policy modification requires Platform Founder Praveen Mahawar's key.");
     }
 
@@ -72,7 +75,7 @@ class RiskSentinel {
       ...this.policy,
       ...policyUpdates,
       approvalStatus: "APPROVED_BY_FOUNDER",
-      approvedBy: auth.actorId || "Founder Praveen Mahawar",
+      approvedBy: safeAuth.actorId || "Founder Praveen Mahawar",
       approvedAt: new Date().toISOString()
     };
 

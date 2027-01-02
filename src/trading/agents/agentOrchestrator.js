@@ -318,28 +318,36 @@ class AgentOrchestrator {
     await evaluateAgent("alpha_india", async () => {
       const barsObj = await this.alphaIndia.loadMarketBars("NSE:NIFTY50", "15M", { count: 60 }).catch(() => null);
       recordLatestPrice("NSE:NIFTY50", barsObj?.bars);
-      return this.alphaIndia.analyzeMarket({ symbol: "NSE:NIFTY50", bars15m: barsObj?.bars });
+      const res = this.alphaIndia.analyzeMarket({ symbol: "NSE:NIFTY50", bars15m: barsObj?.bars });
+      if (res?.opportunity) res.opportunity.dataSource = barsObj?.dataSource || barsObj?.sourceType || "UNKNOWN_DATA_SOURCE";
+      return res;
     }, sessionStatus.isIndiaOpen);
 
     // 2. Scan Swing Assets (Positional-Swing Agent)
     await evaluateAgent("positional_swing", async () => {
       const barsObj = await this.positionalSwing.loadMarketBars("NSE:RELIANCE", "1H", { count: 60 }).catch(() => null);
       recordLatestPrice("NSE:RELIANCE", barsObj?.bars);
-      return this.positionalSwing.analyzeMarket({ symbol: "NSE:RELIANCE", bars1h: barsObj?.bars });
+      const res = this.positionalSwing.analyzeMarket({ symbol: "NSE:RELIANCE", bars1h: barsObj?.bars });
+      if (res?.opportunity) res.opportunity.dataSource = barsObj?.dataSource || barsObj?.sourceType || "UNKNOWN_DATA_SOURCE";
+      return res;
     }, sessionStatus.isIndiaOpen || sessionStatus.isUsOpen);
 
     // 3. Scan Crypto (Crypto Agent)
     await evaluateAgent("crypto_agent", async () => {
       const barsObj = await this.crypto.loadMarketBars("BINANCE:BTCUSDT", "15M", { count: 60 }).catch(() => null);
       recordLatestPrice("BINANCE:BTCUSDT", barsObj?.bars);
-      return this.crypto.analyzeMarket({ symbol: "BINANCE:BTCUSDT", bars15m: barsObj?.bars });
+      const res = this.crypto.analyzeMarket({ symbol: "BINANCE:BTCUSDT", bars15m: barsObj?.bars });
+      if (res?.opportunity) res.opportunity.dataSource = barsObj?.dataSource || barsObj?.sourceType || "UNKNOWN_DATA_SOURCE";
+      return res;
     }, sessionStatus.isCryptoOpen);
 
     // 4. Scan Forex (Forex Agent)
     await evaluateAgent("forex_agent", async () => {
       const barsObj = await this.forex.loadMarketBars("NSE:USDINR", "15M", { count: 60 }).catch(() => null);
       recordLatestPrice("NSE:USDINR", barsObj?.bars);
-      return this.forex.analyzeMarket({ symbol: "NSE:USDINR", clientJurisdiction, bars15m: barsObj?.bars });
+      const res = this.forex.analyzeMarket({ symbol: "NSE:USDINR", clientJurisdiction, bars15m: barsObj?.bars });
+      if (res?.opportunity) res.opportunity.dataSource = barsObj?.dataSource || barsObj?.sourceType || "UNKNOWN_DATA_SOURCE";
+      return res;
     }, sessionStatus.isForexOpen);
 
     // 4.5 Resolve active/expired paper signals against latest fetched prices
@@ -406,7 +414,8 @@ class AgentOrchestrator {
         suggestedQuantity: opp.suggestedQuantity,
         availableCapital: 100000,
         rationale: opp.rationale,
-        dataTimestamp: opp.timestamp
+        dataTimestamp: opp.timestamp,
+        dataSource: opp.dataSource || "UNKNOWN_DATA_SOURCE"
       });
 
       // Process and Validate through RiskSentinel

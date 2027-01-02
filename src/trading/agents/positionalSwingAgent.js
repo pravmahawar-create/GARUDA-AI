@@ -14,7 +14,7 @@ class PositionalSwingAgent {
     this.agentName = "GARUDA Positional-Swing Agent";
     this.marketDataEngine = options.marketDataEngine || defaultMarketDataEngine;
     this.marketDataHub = options.marketDataHub || defaultMarketDataHub;
-    this.supportedSymbols = ["NSE:RELIANCE", "NASDAQ:AAPL", "NASDAQ:NVDA", "CME:ES"];
+    this.supportedSymbols = ["NSE:RELIANCE"];
   }
 
   async loadMarketBars(symbol = "NSE:RELIANCE", timeframe = "1H", options = {}) {
@@ -26,9 +26,17 @@ class PositionalSwingAgent {
       return { agentId: this.agentId, symbol, opportunity: null, reason: "UNSUPPORTED_SYMBOL" };
     }
 
-    const bars = bars1h === null || bars1h === undefined
-      ? this.marketDataEngine.generateSyntheticBars({ symbol, count: 120, intervalMinutes: 60 })
-      : bars1h;
+    if (bars1h === null || bars1h === undefined) {
+      return {
+        agentId: this.agentId,
+        symbol,
+        opportunity: null,
+        status: "UNAVAILABLE",
+        reason: "MARKET_DATA_UNAVAILABLE"
+      };
+    }
+
+    const bars = bars1h;
     if (!Array.isArray(bars) || bars.length < 50) {
       return { agentId: this.agentId, symbol, opportunity: null, reason: "INSUFFICIENT_DATA" };
     }

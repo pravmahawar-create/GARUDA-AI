@@ -16,7 +16,7 @@ class ForexAgent {
     this.marketDataEngine = options.marketDataEngine || defaultMarketDataEngine;
     this.instrumentRegistry = options.instrumentRegistry || defaultInstrumentRegistry;
     this.marketDataHub = options.marketDataHub || defaultMarketDataHub;
-    this.supportedSymbols = ["NSE:USDINR", "NSE:EURINR", "FX:EURUSD"];
+    this.supportedSymbols = ["NSE:USDINR", "NSE:EURINR", "NSE:GBPINR", "NSE:JPYINR"];
   }
 
   async loadMarketBars(symbol = "NSE:USDINR", timeframe = "15M", options = {}) {
@@ -24,13 +24,9 @@ class ForexAgent {
   }
 
   analyzeMarket({ symbol = "NSE:USDINR", bars15m = null, clientJurisdiction = "IN" }) {
-    if (!this.supportedSymbols.includes(symbol)) {
-      return { agentId: this.agentId, symbol, opportunity: null, reason: "UNSUPPORTED_CURRENCY_PAIR" };
-    }
-
     const isFemaCompliant = this.instrumentRegistry.isFemaCompliant(symbol);
-    // If client is in India, enforce FEMA compliance check
-    if (clientJurisdiction === "IN" && !isFemaCompliant) {
+    // If client is in India, enforce FEMA compliance check before symbol membership
+    if (clientJurisdiction === "IN" && (String(symbol || "").toUpperCase().startsWith("FX:") || (this.instrumentRegistry.getInstrument(symbol) && !isFemaCompliant))) {
       return {
         agentId: this.agentId,
         symbol,
@@ -40,9 +36,21 @@ class ForexAgent {
       };
     }
 
-    const bars = bars15m === null || bars15m === undefined
-      ? this.marketDataEngine.generateSyntheticBars({ symbol, startPrice: symbol.includes("INR") ? 84.5 : 1.08, count: 60, intervalMinutes: 15 })
-      : bars15m;
+    if (!this.supportedSymbols.includes(symbol)) {
+      return { agentId: this.agentId, symbol, opportunity: null, reason: "UNSUPPORTED_CURRENCY_PAIR" };
+    }
+
+    if (bars15m === null || bars15m === undefined) {
+      return {
+        agentId: this.agentId,
+        symbol,
+        opportunity: null,
+        status: "UNAVAILABLE",
+        reason: "MARKET_DATA_UNAVAILABLE"
+      };
+    }
+
+    const bars = bars15m;
     if (!Array.isArray(bars) || bars.length < 30) {
       return { agentId: this.agentId, symbol, opportunity: null, reason: "INSUFFICIENT_BARS" };
     }

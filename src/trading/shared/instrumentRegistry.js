@@ -71,6 +71,19 @@ const INSTRUMENTS = {
     jurisdiction: "IN",
     liveExecutionAllowed: false
   },
+  "NSE:INFY": {
+    symbol: "NSE:INFY",
+    name: "Infosys Ltd",
+    market: "india",
+    exchange: "NSE",
+    assetClass: "equities",
+    currency: "INR",
+    lotSize: 1,
+    tickSize: 0.05,
+    femaCompliant: true,
+    jurisdiction: "IN",
+    liveExecutionAllowed: false
+  },
 
   // ── INTERNATIONAL EQUITIES & FUTURES ──
   "NASDAQ:AAPL": {
@@ -171,6 +184,32 @@ const INSTRUMENTS = {
   "NSE:EURINR": {
     symbol: "NSE:EURINR",
     name: "Euro / Indian Rupee",
+    market: "india",
+    exchange: "NSE",
+    assetClass: "forex_metals",
+    currency: "INR",
+    lotSize: 1000,
+    tickSize: 0.0025,
+    femaCompliant: true,
+    jurisdiction: "IN",
+    liveExecutionAllowed: false
+  },
+  "NSE:GBPINR": {
+    symbol: "NSE:GBPINR",
+    name: "British Pound / Indian Rupee",
+    market: "india",
+    exchange: "NSE",
+    assetClass: "forex_metals",
+    currency: "INR",
+    lotSize: 1000,
+    tickSize: 0.0025,
+    femaCompliant: true,
+    jurisdiction: "IN",
+    liveExecutionAllowed: false
+  },
+  "NSE:JPYINR": {
+    symbol: "NSE:JPYINR",
+    name: "Japanese Yen / Indian Rupee",
     market: "india",
     exchange: "NSE",
     assetClass: "forex_metals",

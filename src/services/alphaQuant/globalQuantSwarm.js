@@ -60,11 +60,25 @@ class GlobalQuantSwarm {
    * Get 24/7 live pulse across all 3 asset classes right now
    */
   async getLivePulse() {
-    const USD_INR_RATE = 87.0; // Reference USD to INR rate
+    // Never present a stale hardcoded FX constant as silent live truth (Section 18).
+    // Uses USD_INR_RATE env override if configured (explicitly flagged unverified); otherwise null.
+    const envFxRate = Number(process.env.USD_INR_RATE);
+    const hasEnvFxRate = Number.isFinite(envFxRate) && envFxRate > 0;
+    const USD_INR_RATE = hasEnvFxRate ? envFxRate : null;
+    const formatInr = (usdVal) => (
+      USD_INR_RATE !== null
+        ? `₹${Number((usdVal * USD_INR_RATE).toFixed(2)).toLocaleString('en-IN')}`
+        : null
+    );
 
     const pulse = {
       timestamp: new Date().toISOString(),
       activeUniverse: 'Universe #12: Finance Universe (Quant Alpha Swarm)',
+      fxRateMetadata: {
+        usdInrRate: USD_INR_RATE,
+        source: hasEnvFxRate ? 'ENV_OVERRIDE_UNVERIFIED' : 'UNAVAILABLE_NO_LIVE_FX_RATE',
+        isLiveVerified: false
+      },
       governance: {
         minConfidenceThreshold: `${this.minConfidenceThreshold}% (Ultra-Confluence)`,
         maxDailyTrades: this.maxDailyTrades,
@@ -108,7 +122,7 @@ class GlobalQuantSwarm {
             symbol: cp.symbol,
             name: cp.name,
             priceUsd: `$${last.close.toLocaleString('en-US')}`,
-            priceInr: `₹${Number((last.close * USD_INR_RATE).toFixed(2)).toLocaleString('en-IN')}`,
+            priceInr: formatInr(last.close),
             trend: last.ema9 > last.ema21 ? 'BULLISH' : 'BEARISH',
             score: signal.score,
             isQualified: signal.isQualified,
@@ -132,7 +146,7 @@ class GlobalQuantSwarm {
             symbol: fp.symbol,
             name: fp.name,
             priceUsd: `$${last.close}`,
-            priceInr: `₹${Number((last.close * USD_INR_RATE).toFixed(2)).toLocaleString('en-IN')}`,
+            priceInr: formatInr(last.close),
             trend: last.ema9 > last.ema21 ? 'BULLISH' : 'BEARISH',
             score: signal.score,
             isQualified: signal.isQualified,

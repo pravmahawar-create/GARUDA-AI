@@ -1,9 +1,10 @@
 name: GARUDA Daily Quant Market Pulse
 
 on:
-  schedule:
-    # 03:45 UTC = 09:15 AM IST (NSE Opening Bell) • Monday through Friday
-    - cron: '45 3 * * 1-5'
+  # Schedule disabled to avoid duplicate 09:15 AM IST dispatch alongside Render QuantCloudScheduler.
+  # Render is the single canonical morning pulse runner (with MongoDB QuantSessionState lock).
+  # schedule:
+  #   - cron: '45 3 * * 1-5'
   workflow_dispatch:
 
 permissions:

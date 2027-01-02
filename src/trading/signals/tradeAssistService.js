@@ -168,13 +168,13 @@ class TradeAssistService {
     target1,
     target2 = null,
     trailingStopDistance = null,
-    entryTrigger = "15M close above EMA 9 with constructive RSI momentum",
-    confirmationCondition = "Wait for 15M bar close confirmation before manual execution",
+    entryTrigger = null,
+    confirmationCondition = null,
     suggestedQuantity = 1,
     availableCapital = 100000,
     rationale = "Regime aligned with momentum continuation",
     dataTimestamp = null,
-    dataSource = "LIVE_OR_VALIDATED_HISTORICAL_FEED",
+    dataSource = "UNKNOWN_DATA_SOURCE",
     expectedHoldingPeriod = null,
     timeExitInstruction = null,
     validityMinutes = 60,
@@ -183,6 +183,21 @@ class TradeAssistService {
     const signalId = `SIG_${Date.now()}_${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
     const generationTimestamp = new Date().toISOString();
     const expiryTimestamp = new Date(Date.now() + validityMinutes * 60 * 1000).toISOString();
+
+    const tfLabel = String(timeframe || "15m").toUpperCase();
+    const isLong = direction === "LONG" || (direction !== "SHORT" && direction !== "NO_TRADE" && action === "BUY");
+    const resolvedEntryTrigger = entryTrigger || (
+      direction === "NO_TRADE"
+        ? "No entry trigger — stand aside"
+        : isLong
+          ? `${tfLabel} close above EMA 9 with constructive RSI momentum`
+          : `${tfLabel} close below EMA 9 with bearish RSI momentum`
+    );
+    const resolvedConfirmation = confirmationCondition || (
+      direction === "NO_TRADE"
+        ? "Wait for regime clarity before taking any trade"
+        : `Wait for ${tfLabel} bar close confirmation before manual execution`
+    );
 
     const notional = Number((suggestedQuantity * currentPrice).toFixed(2));
     const riskPerUnit = Math.abs(currentPrice - stopLoss);
@@ -219,17 +234,21 @@ class TradeAssistService {
     else if (netRiskRewardRatio >= 1.5) confidenceScore += 10;
     confidenceScore = Math.min(95, confidenceScore);
 
+    const isSwingTimeframe = ["4h-1d", "4h", "1d", "1w"].includes(String(timeframe || "").toLowerCase())
+      || agentId === "positional_swing";
     const resolvedHoldingPeriod = expectedHoldingPeriod || (
-      market === "international" || timeframe === "4h-1d"
+      isSwingTimeframe
         ? "2 to 5 days (Positional Swing)"
         : "2 to 6 hours (Intraday)"
     );
     const resolvedTimeExit = timeExitInstruction || currencyMeta.defaultTimeExit;
 
     const calculatedInvalidation = invalidationCriteria || (
-      direction === "LONG"
-        ? `Signal invalidated if ${timeframe.toUpperCase()} bar closes below ${fmtPrice(stopLoss)} or market shifts to HIGH_VOLATILITY`
-        : `Signal invalidated if ${timeframe.toUpperCase()} bar closes above ${fmtPrice(stopLoss)} or market shifts to HIGH_VOLATILITY`
+      direction === "NO_TRADE"
+        ? "No active trade — reassess only after clear regime stabilization"
+        : isLong
+          ? `Signal invalidated if ${tfLabel} bar closes below ${fmtPrice(stopLoss)} or market shifts to HIGH_VOLATILITY`
+          : `Signal invalidated if ${tfLabel} bar closes above ${fmtPrice(stopLoss)} or market shifts to HIGH_VOLATILITY`
     );
 
     const signal = {
@@ -262,12 +281,14 @@ class TradeAssistService {
         min: Number((currentPrice * (direction === "LONG" ? 0.998 : 1.0)).toFixed(2)),
         max: Number((currentPrice * (direction === "LONG" ? 1.002 : 1.0)).toFixed(2))
       },
-      entryTrigger,
-      confirmationCondition,
+      entryTrigger: resolvedEntryTrigger,
+      confirmationCondition: resolvedConfirmation,
 
       // 5. Exits & Targets
       stopLoss,
-      stopLossReason: `Risk control level based on 1.5x ATR below swing structure (${Number(riskPerUnit.toFixed(4))} pts)`,
+      stopLossReason: direction === "NO_TRADE"
+        ? "Not applicable — stand aside (NO_TRADE)"
+        : `Risk control level based on 1.5x ATR ${isLong ? "below" : "above"} swing structure (${Number(riskPerUnit.toFixed(4))} pts)`,
       target1,
       target2: calculatedTarget2,
       trailingStopDistance,

@@ -183,24 +183,29 @@ function makeRequest(server, { method, path: reqPath, headers = {}, body = null 
 
   // 2.1 Worker Lifecycle
   runTest("2.1 Orchestrator manages full agent lifecycle: pause, resume, stop, restart", () => {
-    const orch = new AgentOrchestrator({ autoHydrate: false });
+    const tmpFile = path.join(__dirname, `../data/trading/test-fleet-lifecycle-${Date.now()}.json`);
+    const orch = new AgentOrchestrator({ stateFilePath: tmpFile, autoHydrate: false });
     
-    // Pause
-    const paused = orch.pauseAgent("alpha_india", "Operator Maintenance");
-    assert.strictEqual(paused.status, "PAUSED");
+    try {
+      // Pause
+      const paused = orch.pauseAgent("alpha_india", "Operator Maintenance");
+      assert.strictEqual(paused.status, "PAUSED");
 
-    // Resume
-    const resumed = orch.resumeAgent("alpha_india");
-    assert.strictEqual(resumed.status, "ONLINE");
+      // Resume
+      const resumed = orch.resumeAgent("alpha_india");
+      assert.strictEqual(resumed.status, "ONLINE");
 
-    // Stop
-    const stopped = orch.stopAgent("alpha_india", "Emergency Stop");
-    assert.strictEqual(stopped.status, "STOPPED");
+      // Stop
+      const stopped = orch.stopAgent("alpha_india", "Emergency Stop");
+      assert.strictEqual(stopped.status, "STOPPED");
 
-    // Restart
-    const restarted = orch.restartAgent("alpha_india");
-    assert.strictEqual(restarted.status, "ONLINE");
-    assert.strictEqual(restarted.errorsCount, 0);
+      // Restart
+      const restarted = orch.restartAgent("alpha_india");
+      assert.strictEqual(restarted.status, "ONLINE");
+      assert.strictEqual(restarted.errorsCount, 0);
+    } finally {
+      if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile);
+    }
   });
 
   // 2.2 Crash Recovery & Hydration
@@ -222,11 +227,13 @@ function makeRequest(server, { method, path: reqPath, headers = {}, body = null 
 
   // 2.3 Market Session Awareness
   runTest("2.3 Session validator distinguishes NSE trading hours, 24/7 crypto, and forex sessions", () => {
-    const orch = new AgentOrchestrator({ autoHydrate: false });
+    const tmpFile = path.join(__dirname, `../data/trading/test-fleet-session-${Date.now()}.json`);
+    const orch = new AgentOrchestrator({ stateFilePath: tmpFile, autoHydrate: false });
     const session = orch.getMarketSessionStatus();
     assert.ok(typeof session.isIndiaOpen === "boolean");
     assert.ok(typeof session.isCryptoOpen === "boolean");
     assert.strictEqual(session.isCryptoOpen, true); // Crypto 24/7
+    if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile);
   });
 
   // 2.4 End-to-End Fleet Intelligence Cycle (isolated temp store — never mutates real signals-store.json)
@@ -297,7 +304,16 @@ function makeRequest(server, { method, path: reqPath, headers = {}, body = null 
 
   console.log("\n--- SECTION 4: HTTP COMMERCIAL PLATFORM API VERIFICATION ---");
 
-  // Start temporary test server
+  // Start temporary test server with isolated fleet state path (never mutates live data/trading/ctp-fleet-state.json)
+  const httpTmpDir = path.join(__dirname, "../data/trading/.tmp_ctp03_http");
+  if (!fs.existsSync(httpTmpDir)) fs.mkdirSync(httpTmpDir, { recursive: true });
+  const httpTmpStatePath = path.join(httpTmpDir, `fleet-state-${Date.now()}.json`);
+  const prevHttpStatePath = defaultAgentOrchestrator.stateFilePath;
+  const cryptoAgentState = defaultAgentOrchestrator.agentRegistry.get("crypto_agent");
+  const prevCryptoStatus = cryptoAgentState ? cryptoAgentState.status : null;
+  const prevCryptoReason = cryptoAgentState ? cryptoAgentState.lastReason : null;
+  defaultAgentOrchestrator.stateFilePath = httpTmpStatePath;
+
   const server = http.createServer(app);
   await new Promise((res) => server.listen(0, res));
 
@@ -391,6 +407,13 @@ function makeRequest(server, { method, path: reqPath, headers = {}, body = null 
 
   } finally {
     await new Promise((res) => server.close(res));
+    defaultAgentOrchestrator.stateFilePath = prevHttpStatePath;
+    if (cryptoAgentState && prevCryptoStatus !== null) {
+      cryptoAgentState.status = prevCryptoStatus;
+      cryptoAgentState.lastReason = prevCryptoReason;
+    }
+    if (fs.existsSync(httpTmpStatePath)) fs.unlinkSync(httpTmpStatePath);
+    try { fs.rmdirSync(httpTmpDir); } catch (_) { /* ignore if non-empty */ }
   }
 
   console.log("\n========================================================================");
