@@ -388,15 +388,17 @@ describe('Delta Exchange India 24x7 Crypto Leg', () => {
     assert.equal(resHubNull.reason, 'MARKET_DATA_UNAVAILABLE');
     assert.equal(syntheticCalled, false);
 
-    // analyzeMarketWithLiveQuote when hub returns valid >= 30 bars (and verifies limit+count passed)
+    // analyzeMarketWithLiveQuote when hub returns valid >= 61 closed 1D bars (and verifies limit+count+closedOnly passed)
+    let capturedTimeframe = null;
     let capturedOptions = null;
-    const validBars = Array.from({ length: 60 }, (_, i) => ({
-      open: 90000 + i * 10, high: 90100 + i * 10, low: 89950 + i * 10, close: 90080 + i * 10, volume: 15, timestamp: 1700000000000 + i * 900000
+    const validBars = Array.from({ length: 65 }, (_, i) => ({
+      open: 90000 + i * 10, high: 90100 + i * 10, low: 89950 + i * 10, close: 90080 + i * 10, volume: 15, timestamp: 1700000000000 + i * 86400000
     }));
     const validHubAgent = new CryptoAgent({
       marketDataEngine: spyEngine,
       marketDataHub: {
-        fetchBars: async (_sym, _tf, opts) => {
+        fetchBars: async (_sym, tf, opts) => {
+          capturedTimeframe = tf;
           capturedOptions = opts;
           return { bars: validBars };
         }
@@ -404,9 +406,13 @@ describe('Delta Exchange India 24x7 Crypto Leg', () => {
       deltaBroker: mockDelta
     });
     const resHubValid = await validHubAgent.analyzeMarketWithLiveQuote({ symbol: 'BINANCE:BTCUSDT' });
-    assert.equal(capturedOptions.count, 60);
-    assert.equal(capturedOptions.limit, 60);
+    assert.equal(capturedTimeframe, '1D');
+    assert.equal(capturedOptions.count, 65);
+    assert.equal(capturedOptions.limit, 65);
+    assert.equal(capturedOptions.closedOnly, true);
     assert.notEqual(resHubValid.status, 'UNAVAILABLE');
+    assert.ok(resHubValid.opportunity);
+    assert.equal(resHubValid.opportunity.side, 'BUY');
     assert.equal(resHubValid.liveQuote.connected, true);
     assert.equal(syntheticCalled, false);
   });

@@ -300,13 +300,17 @@ class AgentOrchestrator {
 
       try {
         const scan = await Promise.resolve(scanFn());
-        if (scan && scan.opportunity) {
+        const scanOpps = Array.isArray(scan?.opportunities)
+          ? scan.opportunities
+          : (scan && scan.opportunity ? [scan.opportunity] : []);
+        for (const oppItem of scanOpps) {
+          if (!oppItem) continue;
           reg.opportunitiesGenerated++;
           const provenanceHash = crypto
             .createHash("sha256")
-            .update(JSON.stringify({ agent: agentKey, ...scan.opportunity, t: cycleTimestamp }))
+            .update(JSON.stringify({ agent: agentKey, ...oppItem, t: cycleTimestamp }))
             .digest("hex");
-          opportunities.push({ agent: agentKey, provenanceHash, ...scan.opportunity });
+          opportunities.push({ agent: agentKey, provenanceHash, ...oppItem });
         }
       } catch (err) {
         reg.errorsCount++;
@@ -332,13 +336,35 @@ class AgentOrchestrator {
       return res;
     }, sessionStatus.isIndiaOpen || sessionStatus.isUsOpen);
 
-    // 3. Scan Crypto (Crypto Agent)
+    // 3. Scan Crypto Basket (Crypto Agent — BTC+ETH+SOL equal-weight, ENS_30/45/60D + BTC>SMA200 macro gate)
     await evaluateAgent("crypto_agent", async () => {
-      const barsObj = await this.crypto.loadMarketBars("BINANCE:BTCUSDT", "15M", { count: 60 }).catch(() => null);
-      recordLatestPrice("BINANCE:BTCUSDT", barsObj?.bars);
-      const res = this.crypto.analyzeMarket({ symbol: "BINANCE:BTCUSDT", bars15m: barsObj?.bars });
-      if (res?.opportunity) res.opportunity.dataSource = barsObj?.dataSource || barsObj?.sourceType || "UNKNOWN_DATA_SOURCE";
-      return res;
+      const symbols = Array.isArray(this.crypto.supportedSymbols) && this.crypto.supportedSymbols.length > 0
+        ? this.crypto.supportedSymbols
+        : ["BINANCE:BTCUSDT", "BINANCE:ETHUSDT", "BINANCE:SOLUSDT"];
+      const barMap = new Map();
+      await Promise.all(symbols.map(async (sym) => {
+        const barsObj = await this.crypto.loadMarketBars(sym, "1D", { count: 205, limit: 205, closedOnly: true }).catch(() => null);
+        recordLatestPrice(sym, barsObj?.bars);
+        barMap.set(sym, barsObj);
+      }));
+
+      const btcBars = barMap.get("BINANCE:BTCUSDT")?.bars || null;
+      const hasEnsemble = typeof this.crypto.analyzeTsmomEnsemble === "function";
+      const basketOpps = [];
+      for (const sym of symbols) {
+        const barsObj = barMap.get(sym);
+        const bars1d = barsObj?.bars;
+        // Fail closed on missing/truncated/invalid BTC macro bars whenever ensemble strategy is available
+        // (never silently bypass BTC > SMA200 risk-off gate by falling back to ungated TSMOM_60D_L).
+        const res = hasEnsemble
+          ? this.crypto.analyzeTsmomEnsemble({ symbol: sym, bars1d, btcBars1d: btcBars })
+          : this.crypto.analyzeTsmom60D({ symbol: sym, bars1d });
+        if (res?.opportunity) {
+          res.opportunity.dataSource = barsObj?.dataSource || barsObj?.sourceType || "UNKNOWN_DATA_SOURCE";
+          basketOpps.push(res.opportunity);
+        }
+      }
+      return { opportunities: basketOpps };
     }, sessionStatus.isCryptoOpen);
 
     // 4. Scan Forex (Forex Agent)
@@ -406,7 +432,7 @@ class AgentOrchestrator {
         regime: opp.regime || "SIDEWAYS",
         direction: opp.side === "BUY" ? "LONG" : "SHORT",
         action: opp.side,
-        strategy: opp.strategy || "REGIME_MOMENTUM_BREAKOUT",
+        strategy: opp.strategy || opp.strategyId || "REGIME_MOMENTUM_BREAKOUT",
         timeframe: opp.timeframe || "15m",
         currentPrice: opp.entryPrice,
         stopLoss: opp.stopLoss,
