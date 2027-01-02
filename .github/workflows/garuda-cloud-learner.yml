@@ -1,10 +1,13 @@
 name: GARUDA Cloud Self-Audit & Evolution Engine
 
 on:
-  schedule:
-    # Runs every 6 hours even when Founder's laptop is completely OFF (00:15, 06:15, 12:15, 18:15 UTC)
-    - cron: '15 */6 * * *'
+  # Auto-schedule paused to prevent Render 5 GB bandwidth burn from bot commits to main.
+  # Re-enable daily ('15 0 * * *') only after verifying Render buildFilter.ignoredPaths and [skip render].
   workflow_dispatch:
+
+concurrency:
+  group: garuda-self-audit
+  cancel-in-progress: true
 
 permissions:
   contents: write
@@ -48,7 +51,7 @@ jobs:
             echo "No cloud health/lesson updates to commit."
             exit 0
           fi
-          git commit -m "chore(self-audit): update cloud health report & lessons [skip ci]"
+          git commit -m "chore(self-audit): update cloud health report & lessons [skip render] [skip ci]"
           git push origin main
 
       - name: Open GitHub Issue alert if any real defect is detected

@@ -6,6 +6,16 @@ services:
     buildCommand: npm ci --include=dev --no-audit --no-fund && npm run build:render
     startCommand: node server.js
     healthCheckPath: /health
+    buildFilter:
+      ignoredPaths:
+        - "*.md"
+        - "docs/**"
+        - ".github/**"
+        - "data/**"
+        - "reports/**"
+        - "outputs/**"
+        - "GARUDA_BIBLE/**"
+        - "scripts/output/**"
     envVars:
       - key: NODE_ENV
         value: production

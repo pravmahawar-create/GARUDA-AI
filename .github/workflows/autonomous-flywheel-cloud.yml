@@ -19,17 +19,22 @@ jobs:
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
 
       - name: Setup Node.js 24
         uses: actions/setup-node@v4
         with:
           node-version: 24
 
-      - name: Install Dependencies
-        run: npm install --production
+      - name: Install Minimal Flywheel Dependencies
+        run: |
+          mkdir -p "$RUNNER_TEMP/garuda-flywheel-deps"
+          npm install --prefix "$RUNNER_TEMP/garuda-flywheel-deps" --no-save --no-audit --no-fund nodemailer dotenv
 
       - name: Execute Autonomous Outreach Sprint
         env:
+          NODE_PATH: ${{ runner.temp }}/garuda-flywheel-deps/node_modules
           GARUDA_EMAIL_HOST: ${{ secrets.GARUDA_EMAIL_HOST || 'smtp.zoho.in' }}
           GARUDA_EMAIL_PORT: ${{ secrets.GARUDA_EMAIL_PORT || '465' }}
           GARUDA_EMAIL_USER: ${{ secrets.GARUDA_EMAIL_USER || 'praveen@garudaos.in' }}
@@ -43,5 +48,5 @@ jobs:
           git config --global user.name "GARUDA Autonomous Worker"
           git config --global user.email "bot@garudaos.in"
           git add -f reports/autonomous-flywheel-dispatches.jsonl data/radar/autonomous-flywheel-state.json 2>/dev/null || true
-          git commit -m "chore(flywheel): sync autonomous cloud dispatch state [skip ci]" || echo "No state changes to commit"
+          git commit -m "chore(flywheel): sync autonomous cloud dispatch state [skip render] [skip ci]" || echo "No state changes to commit"
           git push || echo "Push skipped or not permitted"

@@ -12,22 +12,27 @@ permissions:
 jobs:
   market-pulse:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 5
 
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
 
       - name: Setup Node.js 24
         uses: actions/setup-node@v4
         with:
           node-version: 24
 
-      - name: Install Dependencies
-        run: npm install
+      - name: Install Minimal Quant Pulse Dependencies
+        run: |
+          mkdir -p "$RUNNER_TEMP/garuda-quant-deps"
+          npm install --prefix "$RUNNER_TEMP/garuda-quant-deps" --no-save --no-audit --no-fund dotenv
 
       - name: Dispatch Morning Market Intelligence to Founder Telegram
         env:
+          NODE_PATH: ${{ runner.temp }}/garuda-quant-deps/node_modules
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_FOUNDER_CHAT_ID: ${{ secrets.TELEGRAM_FOUNDER_CHAT_ID }}
         run: |
